@@ -1,0 +1,34 @@
+[project]
+title = Bin Hero
+version = 0.1.0
+developer = Bin Hero team
+
+[bootstrap]
+main_collection = /main/main.collectionc
+
+[input]
+game_binding = /input/game.input_bindingc
+
+[display]
+width = 720
+height = 1280
+high_dpi = 1
+
+[render]
+clear_color_red = 0.91
+clear_color_green = 0.96
+clear_color_blue = 0.93
+
+[gui]
+max_count = 8
+
+[script]
+shared_state = 1
+
+[html5]
+scale_mode = fit
+show_made_with_defold = 1
+show_console_banner = 0
+
+[sound]
+gain = 0.8

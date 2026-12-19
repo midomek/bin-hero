@@ -1,0 +1,837 @@
+-- Bin Hero: the whole game lives in this GUI script.
+-- Screens: menu, play, over (results), guide (cheat sheet), class (class code + board).
+-- Every node is created from code, so the game has no image files at all.
+
+local data = require "main.data"
+local icons = require "main.icons"
+local i18n = require "main.i18n"
+local rng = require "main.rng"
+local store = require "main.store"
+
+local W, H = 720, 1280
+local BIN_W = 120
+local BIN_Y = 100          -- centre of the bin row
+local RESOLVE_Y = 250      -- card centre height at which it lands in a bin
+local SPAWN_Y = 1080
+local CARD_W, CARD_H = 150, 118
+local DAILY_N = 30         -- items in the daily challenge
+local ORDER = data.ORDER
+
+local H_TOUCH = hash("touch")
+local H_TEXT = hash("text")
+local H_BACKSPACE = hash("backspace")
+local H_ENTER = hash("enter")
+local H_BACK = hash("back")
+local H_SPACE = hash("space")
+local KEYS = { [hash("k1")] = 1, [hash("k2")] = 2, [hash("k3")] = 3, [hash("k4")] = 4, [hash("k5")] = 5, [hash("k6")] = 6 }
+
+local TRAPS, REGULAR = {}, {}
+for _, it in ipairs(data.ITEMS) do
+	if it.trap then TRAPS[#TRAPS + 1] = it else REGULAR[#REGULAR + 1] = it end
+end
+
+local C = icons.color
+
+---------------------------------------------------------------------------
+-- small helpers
+---------------------------------------------------------------------------
+
+local function T(self, key) return i18n.get(self.save.lang, key) end
+local function name_of(self, it) return it[self.save.lang] or it.pl end
+local function bin_name(self, key) return data.BINS[key][self.save.lang] end
+local function bin_x(i) return BIN_W * (i - 0.5) end
+local function bin_at(x)
+	local i = math.floor(x / BIN_W) + 1
+	if i < 1 then i = 1 elseif i > #ORDER then i = #ORDER end
+	return i
+end
+local function clamp(v, a, b) if v < a then return a elseif v > b then return b end return v end
+local function today_str() return os.date("%Y-%m-%d") end
+
+local function box(parent, x, y, w, h, col)
+	local n = gui.new_box_node(vmath.vector3(x, y, 0), vmath.vector3(w, h, 0))
+	gui.set_color(n, C(col))
+	if parent then gui.set_parent(n, parent) end
+	return n
+end
+
+local function circle(parent, x, y, d, col)
+	local n = gui.new_pie_node(vmath.vector3(x, y, 0), vmath.vector3(d, d, 0))
+	gui.set_outer_bounds(n, gui.PIEBOUNDS_ELLIPSE)
+	gui.set_perimeter_vertices(n, 48)
+	gui.set_color(n, C(col))
+	if parent then gui.set_parent(n, parent) end
+	return n
+end
+
+local function text(parent, x, y, str, scale, col, width, pivot)
+	local n = gui.new_text_node(vmath.vector3(x, y, 0), str)
+	gui.set_font(n, "main")
+	gui.set_color(n, C(col or "1d2a33"))
+	gui.set_outline(n, vmath.vector4(0, 0, 0, 0))
+	gui.set_shadow(n, vmath.vector4(0, 0, 0, 0))
+	gui.set_scale(n, vmath.vector3(scale, scale, 1))
+	if width then
+		gui.set_line_break(n, true)
+		gui.set_size(n, vmath.vector3(width / scale, 100, 0))
+	end
+	if pivot then gui.set_pivot(n, pivot) end
+	if parent then gui.set_parent(n, parent) end
+	return n
+end
+
+local function play_sound(name)
+	msg.post("#snd_" .. name, "play_sound")
+end
+
+local function button(self, parent, x, y, w, h, label, col, tcol, fn, scale)
+	box(parent, x + 4, y - 6, w, h, "00000030")
+	local b = box(parent, x, y, w, h, col)
+	text(b, 0, 2, label, scale or 0.62, tcol or "ffffff")
+	self.buttons[#self.buttons + 1] = { node = b, fn = fn }
+	return b
+end
+
+local function heart(parent, x, y, col)
+	local h = box(parent, x, y, 1, 1, "00000000")
+	local d = box(h, 0, -5, 22, 22, col)
+	gui.set_euler(d, vmath.vector3(0, 0, 45))
+	return { circle(h, -8, 5, 22, col), circle(h, 8, 5, 22, col), d }
+end
+
+local function set_heart(parts, col)
+	for _, n in ipairs(parts) do gui.set_color(n, C(col)) end
+end
+
+-- draws one bin; returns the container node
+local function draw_bin(parent, x, y, key, s, key_number)
+	local b = data.BINS[key]
+	local root = box(parent, x, y, 1, 1, "00000000")
+	gui.set_scale(root, vmath.vector3(s, s, 1))
+	box(root, 4, -14, 108, 150, "00000025")
+	local body = box(root, 0, -10, 108, 150, b.color)
+	box(root, 0, 46, 108, 4, b.lid)
+	local lid = box(root, 0, 72, 118, 22, b.lid)
+	box(root, 0, 87, 36, 8, b.lid)
+	local ic = box(root, 0, 18, 1, 1, "00000000")
+	gui.set_scale(ic, vmath.vector3(0.8, 0.8, 1))
+	icons.draw(ic, b.icon)
+	if key_number then
+		text(lid, 0, 1, tostring(key_number), 0.36, "ffffffcc")
+	end
+	return root, body
+end
+
+local function set_bin_label(self, root, key)
+	local b = data.BINS[key]
+	text(root, 0, -52, bin_name(self, key), 0.3, b.text, 100)
+end
+
+---------------------------------------------------------------------------
+-- screens
+---------------------------------------------------------------------------
+
+local screens = {}
+
+local function show(self, name)
+	if self.root then gui.delete_node(self.root) end
+	self.buttons = {}
+	self.items = {}
+	self.drag = nil
+	self.overlay = nil
+	self.root = box(nil, 0, 0, 0, 0, "ffffff")
+	self.screen = name
+	screens[name](self)
+end
+
+local function background(self, r, tint)
+	box(r, W / 2, H / 2, W, H, tint or "e8f5ec")
+	circle(r, 110, 1160, 300, "d6eedd")
+	circle(r, 650, 960, 220, "dcf1e3")
+	circle(r, 60, 560, 200, "dcf1e3")
+	circle(r, 680, 380, 280, "d6eedd")
+end
+
+local function draw_title(self, r, y, scale)
+	local word = "BIN HERO"
+	local cols = { "1f5fbf", "e0a800", "1e8a46", "ffffff", "7a4a24", "2b2d31", "c62e2e", "1f5fbf" }
+	-- approximate letter widths (in em) of Atkinson Hyperlegible Bold, used to centre the word
+	local EM = { B = 0.64, I = 0.30, N = 0.74, H = 0.74, E = 0.60, R = 0.66, O = 0.78, [" "] = 0.32 }
+	local widths, total = {}, 0
+	for i = 1, #word do
+		local w = (EM[word:sub(i, i)] or 0.65) * 48 * scale + 4 * scale
+		widths[i] = w
+		total = total + w
+	end
+	local x = W / 2 - total / 2
+	for i = 1, #word do
+		local ch = word:sub(i, i)
+		if ch ~= " " then
+			text(r, x + widths[i] / 2 + 5, y - 7, ch, scale, "00000033")
+			text(r, x + widths[i] / 2, y, ch, scale, cols[i])
+		end
+		x = x + widths[i]
+	end
+end
+
+function screens.menu(self)
+	local r = self.root
+	background(self, r)
+	draw_title(self, r, 1060, 2.2)
+	text(r, W / 2, 960, T(self, "subtitle"), 0.7, "2e5a3c")
+
+	for i, key in ipairs(ORDER) do
+		local b = draw_bin(r, 85 + (i - 1) * 110, 820, key, 0.78)
+		set_bin_label(self, b, key)
+	end
+
+	button(self, r, W / 2, 660, 500, 92, T(self, "play"), "1e8a46", "ffffff", function()
+		self.start_game(self, "free")
+	end, 0.8)
+	button(self, r, W / 2, 548, 500, 84, T(self, "daily") .. "  " .. os.date("%d.%m"), "1f5fbf", "ffffff", function()
+		self.start_game(self, "daily")
+	end)
+	button(self, r, W / 2, 446, 500, 84, T(self, "guide"), "f2c230", "2a2a2a", function()
+		self.guide_page = 1
+		show(self, "guide")
+	end)
+	button(self, r, W / 2, 344, 500, 84, T(self, "class"), "7a4a24", "ffffff", function()
+		show(self, "class")
+	end)
+
+	local s = self.save
+	local db = (s.daily_date == today_str()) and s.daily_best or 0
+	text(r, W / 2, 252, T(self, "best") .. ": " .. s.best .. "     " .. T(self, "daily_best") .. ": " .. db, 0.52, "1d2a33")
+	if s.class_code ~= "" then
+		text(r, W / 2, 214, T(self, "class_title") .. ": " .. s.class_code .. (s.nick ~= "" and ("  ·  " .. s.nick) or ""), 0.45, "2e5a3c")
+	end
+	text(r, W / 2, 150, T(self, "how"), 0.44, "3b4a54", 600)
+
+	-- language toggle
+	local pl, en = self.save.lang == "pl", self.save.lang == "en"
+	button(self, r, 600, 1226, 90, 58, "PL", pl and "1d2a33" or "ffffff", pl and "ffffff" or "1d2a33", function()
+		self.save.lang = "pl"; store.save(self.save); show(self, "menu")
+	end, 0.5)
+	button(self, r, 664, 1226, 90 - 30, 58, "EN", en and "1d2a33" or "ffffff", en and "ffffff" or "1d2a33", function()
+		self.save.lang = "en"; store.save(self.save); show(self, "menu")
+	end, 0.5)
+
+	text(r, W / 2, 40, "Cosmo Hacks 2026  ·  made with Defold", 0.36, "5d6d77")
+end
+
+---------------------------------------------------------------------------
+-- game
+---------------------------------------------------------------------------
+
+local function update_hud(self)
+	if not self.hud then return end
+	gui.set_text(self.hud.score, tostring(self.score))
+	for i, h in ipairs(self.hud.hearts) do
+		set_heart(h, i <= self.lives and "e53935" or "c9d1cc")
+	end
+	local mult = 1 + math.floor(self.streak / 5)
+	local s = T(self, "combo") .. ": " .. self.streak
+	if mult > 1 then s = s .. "   x" .. mult end
+	gui.set_text(self.hud.combo, s)
+	if self.hud.progress then
+		gui.set_text(self.hud.progress, self.done .. " / " .. DAILY_N)
+	end
+end
+
+local function popup(self, str, x, y, col, scale)
+	local n = text(self.root, x, y, str, scale or 0.7, col)
+	gui.animate(n, "position.y", y + 80, gui.EASING_OUTQUAD, 0.8)
+	local c = C(col)
+	gui.animate(n, "color", vmath.vector4(c.x, c.y, c.z, 0), gui.EASING_INQUAD, 0.8, 0, function(_, node)
+		gui.delete_node(node)
+	end)
+end
+
+local function pick_item(self)
+	local pool = (self.rng:next() < 0.45) and TRAPS or REGULAR
+	local it
+	for _ = 1, 12 do
+		it = pool[self.rng:int(1, #pool)]
+		local seen = false
+		for _, id in ipairs(self.recent) do if id == it.id then seen = true break end end
+		if not seen then break end
+	end
+	table.insert(self.recent, it.id)
+	if #self.recent > 8 then table.remove(self.recent, 1) end
+	return it
+end
+
+local function spawn(self)
+	local it = pick_item(self)
+	local x = 80 + self.rng:next() * (W - 160)
+	local node = box(self.layer, x, SPAWN_Y, CARD_W, CARD_H, "00000028")
+	box(node, -4, 4, CARD_W, CARD_H, "d8d2c4")
+	box(node, -4, 4, CARD_W - 4, CARD_H - 4, "fffdf7")
+	local ic = box(node, -4, 26, 1, 1, "00000000")
+	gui.set_scale(ic, vmath.vector3(0.78, 0.78, 1))
+	icons.draw(ic, it.icon)
+	text(node, -4, -32, name_of(self, it), 0.36, "263238", CARD_W - 12)
+	gui.set_scale(node, vmath.vector3(0.3, 0.3, 1))
+	gui.animate(node, "scale", vmath.vector3(1, 1, 1), gui.EASING_OUTBACK, 0.25)
+	self.items[#self.items + 1] = { node = node, it = it, x = x, y = SPAWN_Y, state = "fall", vx = 0, vy = 0 }
+	self.spawned = self.spawned + 1
+end
+
+local function highlight(self, idx)
+	if self.hl == idx then return end
+	if self.hl then gui.set_scale(self.bins[self.hl], vmath.vector3(1, 1, 1)) end
+	self.hl = idx
+	if idx then gui.set_scale(self.bins[idx], vmath.vector3(1.08, 1.08, 1)) end
+end
+
+local function show_reason(self, it, chosen)
+	self.paused = true
+	self.pause_until = self.clock + 0.7
+	local o = box(self.root, W / 2, H / 2, W, H, "0b1a12b0")
+	self.overlay = o
+	local cx, cy = 0, 40
+	box(o, cx + 6, cy - 8, 640, 640, "00000040")
+	box(o, cx, cy, 640, 640, "fffdf7")
+	local right = data.BINS[it.bin]
+	local top = cy + 280
+	if it.trap then
+		local badge = box(o, cx, top + 6, 260, 60, "c62e2e")
+		text(badge, 0, 2, T(self, "trap"), 0.7, "ffffff")
+		gui.set_euler(badge, vmath.vector3(0, 0, -3))
+		gui.animate(badge, "scale", vmath.vector3(1.1, 1.1, 1), gui.EASING_OUTQUAD, 0.25, 0, nil, gui.PLAYBACK_ONCE_PINGPONG)
+	end
+	local ic = box(o, cx, cy + 165, 1, 1, "00000000")
+	gui.set_scale(ic, vmath.vector3(1.5, 1.5, 1))
+	icons.draw(ic, it.icon)
+	text(o, cx, cy + 82, name_of(self, it), 0.62, "1d2a33", 580)
+
+	-- chosen vs right bin chips
+	text(o, cx - 150, cy + 22, T(self, "you_chose"), 0.4, "5d6d77")
+	local c1 = box(o, cx - 150, cy - 22, 250, 56, data.BINS[chosen].color)
+	text(c1, 0, 0, bin_name(self, chosen), 0.42, data.BINS[chosen].text, 240)
+	gui.set_euler(box(o, cx - 150, cy - 22, 230, 5, "e53935"), vmath.vector3(0, 0, 12))
+
+	text(o, cx + 150, cy + 22, T(self, "goes_to"), 0.4, "5d6d77")
+	local c2 = box(o, cx + 150, cy - 22, 250, 56, right.color)
+	text(c2, 0, 0, bin_name(self, it.bin), 0.42, right.text, 240)
+	gui.animate(c2, "scale", vmath.vector3(1.08, 1.08, 1), gui.EASING_INOUTQUAD, 0.5, 0.2, nil, gui.PLAYBACK_LOOP_PINGPONG)
+
+	text(o, cx, cy - 140, it.why[self.save.lang], 0.52, "1d2a33", 560)
+	self.tap_hint = text(o, cx, cy - 280, T(self, "tap"), 0.46, "5d6d77")
+	gui.set_color(self.tap_hint, C("5d6d7700"))
+	gui.animate(self.tap_hint, "color", C("5d6d77ff"), gui.EASING_LINEAR, 0.3, 0.7)
+	gui.set_scale(o, vmath.vector3(0.9, 0.9, 1))
+	gui.animate(o, "scale", vmath.vector3(1, 1, 1), gui.EASING_OUTBACK, 0.2)
+end
+
+local function game_over(self)
+	self.paused = true
+	play_sound("over")
+	local s = self.save
+	self.result = {
+		score = self.score, mode = self.mode, correct = self.correct, done = self.done,
+		traps_seen = self.traps_seen, traps_ok = self.traps_ok, best_streak = self.best_streak,
+		mistakes = self.session_mistakes, new_best = false, saved = false,
+	}
+	if self.score > s.best then
+		s.best = self.score
+		self.result.new_best = true
+	end
+	if self.mode == "daily" then
+		if s.daily_date ~= today_str() then
+			s.daily_date = today_str()
+			s.daily_best = 0
+		end
+		if self.score > s.daily_best then s.daily_best = self.score end
+	end
+	s.games = (s.games or 0) + 1
+	self.result.saved = store.add_score(s, s.class_code, s.nick, self.score, self.mode, os.date("%d.%m.%Y"))
+	store.save(s)
+	show(self, "over")
+end
+
+local function resolve(self, idx, bin)
+	local o = table.remove(self.items, idx)
+	if self.drag == o then self.drag = nil end
+	highlight(self, nil)
+	local key = ORDER[bin]
+	local it = o.it
+	self.done = self.done + 1
+	if it.trap then self.traps_seen = self.traps_seen + 1 end
+	gui.animate(o.node, "position", vmath.vector3(bin_x(bin), BIN_Y + 40, 0), gui.EASING_INQUAD, 0.15)
+	gui.animate(o.node, "scale", vmath.vector3(0.15, 0.15, 1), gui.EASING_INQUAD, 0.15, 0, function(_, n)
+		gui.delete_node(n)
+	end)
+	if key == it.bin then
+		self.correct = self.correct + 1
+		self.streak = self.streak + 1
+		if self.streak > self.best_streak then self.best_streak = self.streak end
+		local mult = 1 + math.floor(self.streak / 5)
+		local pts = (it.trap and 25 or 10) * mult
+		self.score = self.score + pts
+		popup(self, "+" .. pts, bin_x(bin), 300, it.trap and "c62e2e" or "1e8a46")
+		if it.trap then
+			self.traps_ok = self.traps_ok + 1
+			popup(self, T(self, "trap_ok"), W / 2, 640, "c62e2e", 0.6)
+			play_sound("trap")
+		else
+			play_sound("ok")
+		end
+		gui.animate(self.bins[bin], "scale", vmath.vector3(1.12, 1.12, 1), gui.EASING_OUTQUAD, 0.08, 0, nil, gui.PLAYBACK_ONCE_PINGPONG)
+	else
+		self.streak = 0
+		self.lives = self.lives - 1
+		self.session_mistakes[#self.session_mistakes + 1] = it.id
+		self.save.mistakes[it.id] = (self.save.mistakes[it.id] or 0) + 1
+		play_sound("bad")
+		show_reason(self, it, key)
+	end
+	update_hud(self)
+end
+
+local function continue_game(self)
+	if not self.overlay or self.clock < self.pause_until then return end
+	gui.delete_node(self.overlay)
+	self.overlay = nil
+	self.paused = false
+	if self.lives <= 0 then
+		game_over(self)
+	end
+end
+
+function screens.play(self)
+	local r = self.root
+	background(self, r, "e8f5ec")
+	box(r, W / 2, 12, W, 24, "b9cdbf")
+	self.bins = {}
+	for i, key in ipairs(ORDER) do
+		local b = draw_bin(r, bin_x(i), BIN_Y, key, 1, i)
+		set_bin_label(self, b, key)
+		self.bins[i] = b
+	end
+	self.layer = box(r, 0, 0, 0, 0, "ffffff")
+
+	-- HUD
+	box(r, W / 2, 1222, W, 116, "ffffffdd")
+	box(r, W / 2, 1163, W, 3, "cfe3d5")
+	text(r, 28, 1252, T(self, "score"), 0.38, "5d6d77", nil, gui.PIVOT_W)
+	local score = text(r, 28, 1206, "0", 1.0, "1d2a33", nil, gui.PIVOT_W)
+	local hearts = {}
+	for i = 1, 3 do hearts[i] = heart(r, 590 + (i - 1) * 46, 1236, "e53935") end
+	button(self, r, W / 2, 1246, 130, 44, T(self, "menu"), "1d2a33", "ffffff", function()
+		show(self, "menu")
+	end, 0.4)
+	local combo = text(r, W / 2, 1196, "", 0.44, "2e5a3c")
+	local progress
+	if self.mode == "daily" then
+		progress = text(r, 640, 1192, "", 0.4, "1f5fbf")
+	end
+	self.hud = { score = score, hearts = hearts, combo = combo, progress = progress }
+	update_hud(self)
+
+	-- first-time hint
+	local hint = text(r, W / 2, 700, T(self, "how"), 0.55, "2e5a3c", 560)
+	gui.animate(hint, "color", C("2e5a3c00"), gui.EASING_INQUAD, 1.0, 3.5, function(_, n) gui.delete_node(n) end)
+end
+
+local function start_game(self, mode)
+	self.mode = mode
+	if mode == "daily" then
+		self.rng = rng.new(rng.day_seed(os.date("*t")))
+	else
+		self.rng = rng.new(os.time() + math.floor((socket.gettime() * 1000) % 100000))
+	end
+	self.score, self.lives, self.streak, self.best_streak = 0, 3, 0, 0
+	self.correct, self.done, self.spawned = 0, 0, 0
+	self.traps_seen, self.traps_ok = 0, 0
+	self.session_mistakes, self.recent = {}, {}
+	self.spawn_t = 0.4
+	self.paused = false
+	self.hl = nil
+	play_sound("click")
+	show(self, "play")
+end
+
+local function update_play(self, dt)
+	if self.paused then return end
+	local speed = math.min(320, 75 + 5 * self.correct)
+	local limit = self.mode == "daily" and self.spawned >= DAILY_N
+	local maxn = math.min(5, 2 + math.floor(self.correct / 8))
+	self.spawn_t = self.spawn_t - dt
+	if #self.items == 0 and self.spawn_t > 0.3 then self.spawn_t = 0.3 end
+	if self.spawn_t <= 0 and #self.items < maxn and not limit then
+		spawn(self)
+		self.spawn_t = math.max(0.8, 2.6 - 0.06 * self.correct)
+	end
+	for i = #self.items, 1, -1 do
+		local o = self.items[i]
+		if o and o.state ~= "drag" then
+			if o.state == "fall" then
+				o.y = o.y - speed * dt
+			elseif o.state == "fly" then
+				o.x = o.x + o.vx * dt
+				o.y = o.y + o.vy * dt
+				if not o.guided then
+					o.vy = o.vy - 1800 * dt
+					if o.x < 75 then o.x = 75; o.vx = math.abs(o.vx) * 0.6
+					elseif o.x > W - 75 then o.x = W - 75; o.vx = -math.abs(o.vx) * 0.6 end
+					if o.y > H - 200 then o.y = H - 200; o.vy = -math.abs(o.vy) * 0.3 end
+				end
+			end
+			gui.set_position(o.node, vmath.vector3(o.x, o.y, 0))
+			if o.y <= RESOLVE_Y then
+				resolve(self, i, bin_at(o.x))
+				if self.paused then break end
+			end
+		end
+	end
+	if not self.paused and limit and #self.items == 0 then
+		game_over(self)
+	end
+end
+
+---------------------------------------------------------------------------
+-- results
+---------------------------------------------------------------------------
+
+function screens.over(self)
+	local r = self.root
+	local res = self.result
+	background(self, r)
+	text(r, W / 2, 1180, res.mode == "daily" and T(self, "daily_done") or T(self, "over"), 0.95, "1d2a33")
+	text(r, W / 2, 1080, tostring(res.score), 2.2, "1e8a46")
+	if res.new_best then
+		local nb = text(r, W / 2, 990, T(self, "new_best"), 0.7, "c62e2e")
+		gui.animate(nb, "scale", vmath.vector3(0.8, 0.8, 1), gui.EASING_INOUTQUAD, 0.5, 0, nil, gui.PLAYBACK_LOOP_PINGPONG)
+	end
+	local acc = res.done > 0 and math.floor(100 * res.correct / res.done + 0.5) or 0
+	text(r, W / 2, 925, T(self, "accuracy") .. ": " .. acc .. "%   ·   " .. T(self, "traps") .. ": " .. res.traps_ok .. "/" .. res.traps_seen, 0.5, "1d2a33")
+	text(r, W / 2, 884, T(self, "combo") .. " max: " .. res.best_streak .. "   ·   " .. res.done .. " " .. T(self, "items"), 0.44, "3b4a54")
+
+	-- items to review (unique, newest first)
+	local seen, list = {}, {}
+	for i = #res.mistakes, 1, -1 do
+		local id = res.mistakes[i]
+		if not seen[id] then seen[id] = true; list[#list + 1] = data.BY_ID[id] end
+		if #list >= 3 then break end
+	end
+	local y = 810
+	if #list == 0 then
+		text(r, W / 2, y - 30, T(self, "perfect"), 0.55, "1e8a46", 600)
+	else
+		text(r, 50, y, T(self, "hardest"), 0.5, "1d2a33", nil, gui.PIVOT_W)
+		y = y - 40
+		for _, it in ipairs(list) do
+			local b = data.BINS[it.bin]
+			box(r, W / 2, y - 62, 640, 128, "ffffffcc")
+			local ic = box(r, 95, y - 62, 1, 1, "00000000")
+			gui.set_scale(ic, vmath.vector3(0.8, 0.8, 1))
+			icons.draw(ic, it.icon)
+			text(r, 160, y - 22, name_of(self, it), 0.46, "1d2a33", nil, gui.PIVOT_W)
+			local chip = box(r, 578, y - 22, 180, 36, b.color)
+			text(chip, 0, 0, bin_name(self, it.bin), 0.3, b.text, 170)
+			local why = text(r, 160, y - 72, it.why[self.save.lang], 0.36, "3b4a54", 500, gui.PIVOT_W)
+			y = y - 140
+		end
+	end
+
+	local s = self.save
+	if res.saved then
+		text(r, W / 2, 300, T(self, "saved_in") .. " " .. s.class_code, 0.44, "2e5a3c")
+		text(r, W / 2, 262, s.class_code .. " · " .. s.nick .. " · " .. res.score .. " · " .. os.date("%d.%m.%Y") .. " · " .. res.mode, 0.4, "5d6d77")
+	end
+	button(self, r, W / 2, 180, 460, 88, T(self, "again"), "1e8a46", "ffffff", function()
+		start_game(self, res.mode)
+	end, 0.7)
+	button(self, r, W / 2, 76, 460, 76, T(self, "menu"), "1d2a33", "ffffff", function()
+		show(self, "menu")
+	end)
+end
+
+---------------------------------------------------------------------------
+-- cheat sheet
+---------------------------------------------------------------------------
+
+function screens.guide(self)
+	local r = self.root
+	local key = ORDER[self.guide_page]
+	local b = data.BINS[key]
+	background(self, r)
+	box(r, W / 2, 1150, W, 260, b.color)
+	circle(r, 105, 1150, 180, "ffffff33")
+	draw_bin(r, 105, 1150, key, 0.72)
+	text(r, 215, 1190, bin_name(self, key), 0.85, b.text, 470, gui.PIVOT_W)
+	text(r, 215, 1120, self.save.lang == "pl" and b.hint_pl or b.hint_en, 0.46, b.text, 470, gui.PIVOT_W)
+	text(r, 690, 1250, T(self, "page") .. " " .. self.guide_page .. "/" .. #ORDER, 0.38, b.text, nil, gui.PIVOT_E)
+
+	-- items that go here (not traps)
+	local goes, traps = {}, {}
+	for _, it in ipairs(data.ITEMS) do
+		if it.bin == key and (not it.trap or key == "pszok" or key == "mixed") then goes[#goes + 1] = name_of(self, it) end
+		if it.looks == key then traps[#traps + 1] = it end
+	end
+	local y = 990
+	text(r, 40, y, key == "pszok" and T(self, "goes_here") or T(self, "yes"), 0.5, "1d2a33", nil, gui.PIVOT_W)
+	local list = table.concat(goes, ", ")
+	text(r, 40, y - 30, list, 0.44, "3b4a54", 640, gui.PIVOT_NW)
+	local lines = math.ceil(#list / 46)
+	y = y - 70 - lines * 26
+	if #traps > 0 then
+		text(r, 40, y, T(self, "traps_here"), 0.46, "c62e2e", 640, gui.PIVOT_W)
+		y = y - 52
+		for _, it in ipairs(traps) do
+			local tb = data.BINS[it.bin]
+			box(r, W / 2, y, 660, 52, "ffffffd0")
+			local ic = box(r, 60, y, 1, 1, "00000000")
+			gui.set_scale(ic, vmath.vector3(0.5, 0.5, 1))
+			icons.draw(ic, it.icon)
+			text(r, 100, y, name_of(self, it), 0.42, "1d2a33", nil, gui.PIVOT_W)
+			local chip = box(r, 580, y, 200, 40, tb.color)
+			text(chip, 0, 0, "> " .. bin_name(self, it.bin), 0.3, tb.text, 190)
+			y = y - 60
+		end
+	end
+	text(r, W / 2, 210, T(self, "local_note"), 0.38, "5d6d77", 620)
+	button(self, r, 110, 110, 160, 80, "<", "1d2a33", "ffffff", function()
+		self.guide_page = (self.guide_page - 2) % #ORDER + 1
+		play_sound("click")
+		show(self, "guide")
+	end, 0.9)
+	button(self, r, W - 110, 110, 160, 80, ">", "1d2a33", "ffffff", function()
+		self.guide_page = self.guide_page % #ORDER + 1
+		play_sound("click")
+		show(self, "guide")
+	end, 0.9)
+	button(self, r, W / 2, 110, 220, 80, T(self, "back"), "1e8a46", "ffffff", function()
+		show(self, "menu")
+	end)
+end
+
+---------------------------------------------------------------------------
+-- class code + local board
+---------------------------------------------------------------------------
+
+function screens.class(self)
+	local r = self.root
+	local s = self.save
+	background(self, r)
+	text(r, W / 2, 1200, T(self, "class_title"), 1.0, "1d2a33")
+	text(r, W / 2, 1110, T(self, "class_info"), 0.42, "3b4a54", 620)
+
+	local function field(y, label, value, id)
+		text(r, 60, y + 52, label, 0.44, "1d2a33", nil, gui.PIVOT_W)
+		local focused = self.focus == id
+		local f = button(self, r, W / 2, y, 600, 70, "", focused and "ffffff" or "f4f7f5", "1d2a33", function()
+			self.focus = id
+			pcall(gui.show_keyboard, gui.KEYBOARD_TYPE_DEFAULT, false)
+			show(self, "class")
+		end)
+		if focused then box(f, 0, -33, 600, 4, "1e8a46") end
+		text(f, -280, 0, value .. (focused and "|" or ""), 0.6, "1d2a33", nil, gui.PIVOT_W)
+	end
+	field(960, T(self, "class_code"), s.class_code, "class")
+	field(830, T(self, "nick"), s.nick, "nick")
+	text(r, W / 2, 768, T(self, "type_hint"), 0.36, "5d6d77")
+
+	text(r, 60, 700, T(self, "board") .. (s.class_code ~= "" and (" " .. s.class_code) or ""), 0.5, "1d2a33", nil, gui.PIVOT_W)
+	local board = s.boards[s.class_code] or {}
+	if #board == 0 then
+		text(r, W / 2, 640, T(self, "board_empty"), 0.44, "5d6d77")
+	end
+	for i = 1, math.min(10, #board) do
+		local e = board[i]
+		local y = 650 - (i - 1) * 40
+		if i % 2 == 1 then box(r, W / 2, y, 620, 38, "ffffffaa") end
+		text(r, 70, y, i .. ".", 0.42, "5d6d77", nil, gui.PIVOT_W)
+		text(r, 120, y, e.nick, 0.42, "1d2a33", nil, gui.PIVOT_W)
+		text(r, 420, y, e.date .. "  " .. (e.mode == "daily" and T(self, "daily_short") or ""), 0.34, "5d6d77", nil, gui.PIVOT_W)
+		text(r, 650, y, tostring(e.score), 0.46, "1e8a46", nil, gui.PIVOT_E)
+	end
+	text(r, W / 2, 200, T(self, "class_local"), 0.36, "5d6d77", 620)
+	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "1e8a46", "ffffff", function()
+		self.focus = nil
+		pcall(gui.hide_keyboard)
+		store.save(self.save)
+		show(self, "menu")
+	end)
+end
+
+local function class_type(self, txt)
+	local s = self.save
+	if txt == "\r" or txt == "\n" then
+		return
+	elseif self.focus == "class" then
+		txt = txt:upper():gsub("[^%w%-]", "")
+		s.class_code = (s.class_code .. txt):sub(1, 10)
+	elseif self.focus == "nick" then
+		txt = txt:gsub("[^%w%-_]", "")
+		s.nick = (s.nick .. txt):sub(1, 12)
+	else
+		return
+	end
+	show(self, "class")
+end
+
+---------------------------------------------------------------------------
+-- lifecycle
+---------------------------------------------------------------------------
+
+function init(self)
+	msg.post(".", "acquire_input_focus")
+	self.save = store.load()
+	self.clock = 0
+	self.buttons = {}
+	self.items = {}
+	self.samples = {}
+	self.start_game = start_game
+	-- ?debug in the URL exports item positions to window.bh (used by the automated browser test)
+	if html5 then
+		local ok, q = pcall(html5.run, "location.search")
+		self.debug = ok and q and q:find("debug") ~= nil
+	end
+	show(self, "menu")
+end
+
+function update(self, dt)
+	self.clock = self.clock + dt
+	if self.screen == "play" then update_play(self, dt) end
+	if self.debug then
+		local list = {}
+		for _, o in ipairs(self.items) do
+			list[#list + 1] = { id = o.it.id, bin = o.it.bin, x = o.x, y = o.y, state = o.state }
+		end
+		html5.run("window.bh=" .. json.encode({ screen = self.screen, items = list, score = self.score or 0,
+			lives = self.lives or 0, paused = self.paused and true or false }))
+	end
+end
+
+local function press(self, x, y)
+	if self.screen == "play" and self.overlay then
+		continue_game(self)
+		return
+	end
+	for i = #self.buttons, 1, -1 do
+		local b = self.buttons[i]
+		if gui.pick_node(b.node, x, y) then
+			play_sound("click")
+			gui.animate(b.node, "scale", vmath.vector3(0.95, 0.95, 1), gui.EASING_OUTQUAD, 0.06, 0, nil, gui.PLAYBACK_ONCE_PINGPONG)
+			b.fn()
+			return
+		end
+	end
+	if self.screen == "play" and not self.paused then
+		for i = #self.items, 1, -1 do
+			local o = self.items[i]
+			if gui.pick_node(o.node, x, y) then
+				o.state = "drag"
+				o.guided = false
+				self.drag = o
+				self.drag_off = vmath.vector3(o.x - x, o.y - y, 0)
+				self.samples = { { t = self.clock, x = x, y = y } }
+				pcall(gui.move_above, o.node, nil)
+				return
+			end
+		end
+	end
+end
+
+local function move(self, x, y)
+	local o = self.drag
+	if not o then return end
+	o.x = clamp(x + self.drag_off.x, 70, W - 70)
+	o.y = clamp(y + self.drag_off.y, RESOLVE_Y - 30, H - 170)
+	gui.set_position(o.node, vmath.vector3(o.x, o.y, 0))
+	self.samples[#self.samples + 1] = { t = self.clock, x = x, y = y }
+	if #self.samples > 30 then table.remove(self.samples, 1) end
+	highlight(self, o.y < 520 and bin_at(o.x) or nil)
+end
+
+local function release(self, x, y)
+	local o = self.drag
+	if not o then return end
+	self.drag = nil
+	highlight(self, nil)
+	-- velocity over the last ~0.1 s
+	local last = self.samples[#self.samples]
+	local first = last
+	for i = #self.samples, 1, -1 do
+		if self.clock - self.samples[i].t <= 0.1 then first = self.samples[i] end
+	end
+	local dt = last.t - first.t
+	local vx, vy = 0, 0
+	if dt > 0.015 then
+		vx = (last.x - first.x) / dt
+		vy = (last.y - first.y) / dt
+	end
+	local sp = math.sqrt(vx * vx + vy * vy)
+	if o.y <= RESOLVE_Y + 60 then
+		for i, it in ipairs(self.items) do
+			if it == o then resolve(self, i, bin_at(o.x)) return end
+		end
+	elseif sp > 450 and vy < -200 then
+		-- downward flick: follow the straight line of the flick into the bin it points at
+		-- (a small aim assist, so flicking feels fair on phones)
+		local t = (RESOLVE_Y - 2 - o.y) / vy
+		local land = clamp(o.x + vx * t, 1, W - 1)
+		t = clamp(t, 0.12, 0.45)
+		o.state, o.guided = "fly", true
+		o.vx = (bin_x(bin_at(land)) - o.x) / t
+		o.vy = (RESOLVE_Y - 2 - o.y) / t
+	elseif sp > 450 then
+		-- sideways or upward flick: real throw with gravity and wall bounces
+		local k = math.min(1, 2200 / sp)
+		o.state, o.vx, o.vy = "fly", vx * k, vy * k
+	else
+		o.state = "fall"
+	end
+end
+
+local function key_send(self, bin)
+	if self.screen ~= "play" or self.paused then return end
+	local best
+	for _, o in ipairs(self.items) do
+		if o.state == "fall" and (not best or o.y < best.y) then best = o end
+	end
+	if not best then return end
+	local t = 0.22
+	best.state = "fly"
+	best.guided = true
+	best.vx = (bin_x(bin) - best.x) / t
+	best.vy = (RESOLVE_Y - 2 - best.y) / t
+end
+
+function on_input(self, action_id, action)
+	if action_id == H_TOUCH then
+		if action.pressed then
+			press(self, action.x, action.y)
+		elseif action.released then
+			move(self, action.x, action.y)
+			release(self, action.x, action.y)
+		else
+			move(self, action.x, action.y)
+		end
+	elseif action_id == nil then
+		move(self, action.x, action.y)
+	elseif action_id == H_TEXT and self.screen == "class" then
+		class_type(self, action.text)
+	elseif action.pressed then
+		if KEYS[action_id] then
+			key_send(self, KEYS[action_id])
+		elseif action_id == H_BACKSPACE and self.screen == "class" then
+			local s = self.save
+			if self.focus == "class" then s.class_code = s.class_code:sub(1, -2)
+			elseif self.focus == "nick" then s.nick = s.nick:sub(1, -2) end
+			show(self, "class")
+		elseif action_id == H_ENTER or action_id == H_SPACE then
+			if self.screen == "play" and self.overlay then continue_game(self)
+			elseif self.screen == "class" and action_id == H_ENTER then
+				self.focus = (self.focus == "class") and "nick" or nil
+				store.save(self.save)
+				show(self, "class")
+			elseif self.screen == "menu" and action_id == H_ENTER then start_game(self, "free") end
+		elseif action_id == H_BACK then
+			if self.screen ~= "menu" then show(self, "menu") end
+		end
+	end
+	return true
+end
