@@ -12,73 +12,73 @@ Fields marked **TODO** need real input from you (team, playtest numbers, links).
 Bin Hero
 
 ## Tagline (short description)
-A fast Defold arcade game that teaches Polish waste sorting, especially the traps (receipts, pizza boxes, milk cartons, drinking glasses, batteries) that spoil whole recycling batches.
+A Defold arcade game that teaches Polish waste sorting through its traps (receipts, pizza boxes, milk cartons, mugs, batteries), with levels, a mistake quiz and a teacher mode for whole classes.
 
 ## Inspiration
-In Poland every home sorts rubbish into five bins: blue for paper, yellow for metal and plastic, green for glass, brown for bio and black for mixed waste. Everybody knows the colours. Almost everybody fails the same items:
-a shop receipt goes in paper (wrong: it is thermal paper with chemicals), a greasy pizza box goes in paper (wrong: grease ruins it), a milk carton goes in paper (wrong: it is a multi-layer carton, so it goes to yellow), a broken drinking glass goes in glass (wrong: tableware glass melts at a different temperature than bottles).
+In Poland every home has to sort rubbish, and the bins are set by law: blue for paper, green for glass, yellow for metal and plastic, brown for bio, plus mixed waste. Everybody knows the colours. Almost everybody fails the same items:
+a shop receipt goes in paper (wrong: it is thermal paper with chemicals), a greasy pizza box goes in paper (wrong: grease ruins it), a milk carton goes in paper (wrong: the regulation puts multi-material cartons in yellow), a broken drinking glass goes in glass (wrong: tableware glass melts at a different temperature than bottles).
 
-One wrong item can spoil a whole load of recycling, and schools still teach this with worksheets. Before this hackathon I built a photo-recognition app for sorting, and I kept seeing that the problem is not the colours, it is the traps. So I wanted a short game that a whole class can play in a lesson and that explains every mistake in one sentence.
+One wrong item can spoil a whole load of recycling, and Polish municipalities must reach a legal recycling level (56% for 2026, rising to 65% by 2035). Schools still teach sorting with worksheets. Before this hackathon I built a photo-recognition app for sorting, and I kept seeing that the problem is not the colours, it is the traps. So I made a short game that a whole class can play in a lesson, that explains every mistake in one sentence, and that tells the teacher what the class still gets wrong.
 
 ## What it does
-- Items fall from the top. Each one lands in the bin below it, so you must **drag** or **flick** it into the right bin (keys 1-6 work on a computer).
-- Five home bins plus a sixth target for the **drop-off point (PSZOK), shop box or pharmacy**, where batteries, LED bulbs, old phones, medicine, paint and motor oil belong.
-- **51 items, 26 of them traps.** When you make a mistake the game stops and shows a card: what you picked, the right bin and a one-line reason. Avoiding a trap gives extra points.
-- The game speeds up with every correct item, and more items fall at once. Streaks give x2, x3 multipliers.
-- The results screen shows accuracy, traps avoided and **the items to review** with their reasons.
-- **Daily challenge:** 30 items from a seed based on the date, the same for everybody that day, so a class can compare fairly.
-- **Cheat sheet:** a page per bin with what goes in and which traps only look like they belong.
-- **Class code + board:** the teacher gives a code like `7B-SP12`; each student enters a nickname and every score goes on that class's board (stored on the device in this version).
-- **Polish and English**, switchable on the menu.
-- Runs in the **browser** (HTML5/WebAssembly), so a class can play on phones, tablets or school computers with no install.
+- **Arcade core:** items fall; each lands in the bin below it, so you **drag** or **flick** it into the right one (keys 1-6 on a computer). Five home bins plus a sixth target for the **drop-off point (PSZOK), shop box or pharmacy**.
+- **56 items, 30 of them traps.** A mistake stops the game and shows a card: what you picked, the right bin and a one-line reason.
+- **First-time tutorial:** three guided items (drag a bottle, flick a peel, spot the receipt trap) with a ghost hand, then a one-screen goal.
+- **Levels by room:** Kitchen, School, Bathroom, Garage & Garden, then a boss **Trap Wave**. Each level shows its traps before you play, gives 1-3 stars, and one star unlocks the next.
+- **Learning loop:** "What you learned" after each round (missed items + the rule), a **mastery %** per bin saved on the device, and a **5-question mistake quiz** built from your own mistakes. A right answer "fixes" a mistake so it stops coming back.
+- **Teacher mode:** with a class code, every game on the device adds to a class summary: games, students, accuracy, the **top 5 class mistakes**, class mastery per bin and a 15-minute lesson idea. Copy it, print it / save as PDF, or download a .txt.
+- **Why it matters:** seven facts from Polish law (bin colours, cartons in yellow, compulsory sorting and the 2-4x higher fee, recycling levels, batteries, e-waste take-back at shops, PSZOK), each with the act and article.
+- **Daily challenge** (same 30 items for everybody that day), **endless mode**, **cheat sheet**, **class board** with an in-game keypad for the class code.
+- **Juice:** particles, bin wobble, screen shake, combo popups, confetti, 10 synthesised sounds, smooth score counter.
+- **Accessibility:** every bin has a shape as well as a colour (square, diamond, circle, leaf, cross, "!"), large text, sound toggle, reduced motion (follows the system setting), a highly legible font, Polish and English.
+- Runs in the **browser** (HTML5/WebAssembly) on phones, tablets and school computers, with a custom loading screen.
 
 ## How we built it
-- **Defold 1.14.2** game engine, built from the command line with the official `bob.jar` (Java 25) to an HTML5 bundle.
-- **Lua**, about 1,500 lines: a GUI script with all screens and the game loop, a data module with the rules, a module that draws every item from simple shapes, a tiny deterministic random generator for the daily seed, a save module and a text module for PL/EN.
-- **No image files at all.** Every bin, item and button is built from Defold GUI nodes (boxes, ellipses and arcs) in code, in the official bin colours. That kept the download at about 3.5 MB.
-- **Atkinson Hyperlegible** font (open licence), picked for readability, with all Polish letters.
-- Sound effects generated by a small Python script.
-- An **automated headless-browser test** plays the real HTML5 build: it drags and flicks items, makes a deliberate trap mistake, finishes a daily run, types a class code and takes the screenshots.
-- The rules come from the national segregation system (the 2016 regulation of the Minister of the Environment) and public municipal guides, rewritten as new data for this game.
+- **Defold 1.14.2**, built from the command line with the official `bob.jar` (Java 25) to an HTML5 bundle, with a custom page template (loading screen hooked into Defold's progress events, favicon, title).
+- **Lua, about 3,000 lines** in eight modules: screens and game loop, rules data, sourced facts, effects, shape icons, a deterministic random generator for the daily seed, the save file and the PL/EN text.
+- **No image files.** Every bin, item, star and symbol is built from Defold GUI nodes in code. Stars are five rhombi (a square rotated inside a non-uniformly scaled parent) plus a pentagon. Particles are GUI nodes animated with `gui.animate` and capped so they never flood the node budget.
+- **Teacher export** builds the summary in Lua and passes it to a few lines of JavaScript (`html5.run`) to copy, print or download it. Nothing leaves the device.
+- **Automated browser tests** (headless Chrome via puppeteer) play the real build: the tutorial, all five levels, endless, daily, quiz, teacher mode, the keypad; a mobile test with real touch events in a 390x844 portrait viewport; a colour-blindness test through deuteranopia/protanopia filters; and a performance test (60 fps in a busy endless game in headless Chrome).
+- The facts were checked against the current consolidated legal texts in the Sejm database.
 
 ## Challenges we ran into
-- **Learning Defold without the editor.** I built everything from the command line, so I had to learn the project file formats (collections, GUI files, fonts, input bindings) by reading the engine's built-in files and fixing build errors.
-- **Drawing 50+ items with no art files.** Each item is a short list of shapes. Getting a milk carton, a mirror or a banana peel to be recognisable from rectangles and ellipses took many screenshot rounds.
-- **Making flicks fair on phones.** Real throwing physics made items fly past the bin. I added a small aim assist: a downward flick follows the straight line of the swipe into the bin it points at, while sideways throws still use gravity and bounce.
-- **Clicks that were too fast.** In automated tests a click that pressed and released within one frame was missed, which taught me how Defold reports input each frame.
-- **Rules that differ by town.** Some items (tissues, crisp packets, grave candles) are sorted differently in different towns. I kept the uncertain ones out and added a note to check local rules.
+- **Learning Defold without the editor.** Everything is built from the command line, so I learned the project file formats by reading the engine's built-in files and fixing build errors.
+- **Drawing everything from shapes.** 56 items, stars and accessibility symbols with no art files. A five-pointed star from triangles came out wrong, so it is now made of rotated, squashed squares.
+- **Flicks that were silently dropped.** Input arrives once per frame, so a fast swipe could have zero measured time. The fix measures a swipe over at least one frame.
+- **A law that changed.** My first notes cited the 2016 segregation regulation; checking the official database showed it was replaced on 1 July 2021, so the game and the write-up now cite the 2021 one.
+- **Rules that differ by town.** The regulation sets the bins but not every item. I kept clearly local items out and the game says to check local rules.
 - **TODO (your own words):** anything that went wrong for you while testing.
 
 ## Accomplishments that we're proud of
-- A complete, playable game in the browser: menu, endless mode, daily challenge, results, cheat sheet, class board, two languages.
-- Every mistake teaches something: the reason card is the core of the game, not an extra.
-- No image assets at all and a small download.
-- **TODO playtest:** if you test with classmates, add a small table here, for example "5 classmates: trap accuracy in round 1 vs round 5". Only real numbers.
+- A complete game with real progression, not just a demo: tutorial, five levels, quiz, teacher mode, daily challenge, two languages.
+- Every mistake teaches something, and the quiz brings your own mistakes back until you fix them.
+- Teachers get something they can use in a lesson the same day: the class's top mistakes on one printable page.
+- Every fact on the impact screen has a legal source; no invented statistics.
+- **TODO playtest:** if you test with classmates, add a small table here, for example "5 classmates: trap accuracy in round 1 vs after the quiz". Only real numbers.
 
 ## What we learned
-- How a game engine organises a project (collections, game objects, components, GUI scenes) and how Defold builds for the web.
-- Writing a game loop and input handling by hand: dragging, flick velocity, guided flight, pause states.
+- How a game engine organises a project (collections, game objects, components, GUI scenes) and how Defold builds for the web, including custom HTML templates.
+- Game feel: easing, particles, screen shake, and how to make all of it optional for players who need less motion.
 - Why deterministic random numbers matter for fair daily challenges.
-- Small details of waste sorting that I did not know myself (heat-resistant oven dishes, mirrors, cigarette butts).
+- How to read Polish law at the source, and that rules change.
 
 ## What's next for Bin Hero
-- An **online class board** with a tiny server, so the whole class can compete from their own phones.
-- A **teacher mode** with a weekly report: which traps the class still gets wrong.
+- An **online class board and teacher summary** with a tiny server, so students can play on their own phones and still appear in the teacher's report.
 - **Local rule packs** for different towns.
 - More languages (Ukrainian for the many Ukrainian students in Polish schools).
 - A "bin audit" mini-game: sort a real photo of a full bin.
 
 ## Built with
-defold, lua, html5, webassembly, java (bob.jar), python
+defold, lua, html5, webassembly, javascript, java (bob.jar), python, puppeteer
 
 ## Team
 **TODO:** your name / Devpost username (solo entry, Middle/High School division).
 
 ## How AI was used (required disclosure)
-I used **Claude (Anthropic)** as a coding assistant. It wrote most of the Lua code, the shape-based item drawings and the build and test scripts, following my plan for the game (the idea, the bins, the trap list, the daily challenge and the class code were in my plan before the hackathon started; no code was written before 19 December). I checked the rules data against the public national rules, chose the items, tested the game and reviewed the screenshots. There are no AI-generated images, sounds or voices in the game. I can explain how each part works (game loop, input, daily seed, shape icons).
+I used **Claude (Anthropic)** as a coding assistant. It wrote most of the code (Lua game code, shape drawings, effects, page template, sound script, browser tests) under my direction: the idea, the bins, the trap list, the daily challenge, the class code and the features of this version were my plan. The legal facts were looked up in the official Sejm database with AI help and are cited so anyone can check them. I chose the items and rules, tested the game and reviewed the screenshots. There are no AI-generated images, sounds or voices in the game. I can explain how each part works (game loop, input, daily seed, quiz, shape icons).
 
 ## Prior work disclosure
-Before Cosmo Hacks I made **Segreguj**, a web app that recognises rubbish in a photo. Bin Hero is a new project started during the build window: new engine, new code, new data, new art. Only my knowledge of the common mistakes carried over. The GitHub commit history shows the build.
+Before Cosmo Hacks I made **Segreguj**, a web app that recognises rubbish in a photo. Bin Hero is a new project started during the build window: new engine, new code, new data, new art. Only my knowledge of the common mistakes carried over. The GitHub commit history shows the build, one commit per feature.
 
 ## Links (TODO)
 - GitHub repo: https://github.com/TODO/bin-hero
