@@ -21,7 +21,8 @@ local function defaults()
 		levels = {},      -- level id -> best stars (0-3)
 		tutorial_done = false,
 		sound = true,
-		bin_stats = {},   -- bin -> { seen = n, ok = n } for the mastery %
+		bin_stats = {},
+		class_stats = {}, -- class code -> totals for teacher mode (see add_class_stats)   -- bin -> { seen = n, ok = n } for the mastery %
 		reduced_motion = nil, -- nil = not chosen yet: follow the browser setting
 	}
 end
@@ -48,6 +49,26 @@ function M.add_score(t, code, nick, score, mode, date)
 	table.sort(b, function(x, y) return x.score > y.score end)
 	while #b > 20 do table.remove(b) end
 	return true
+end
+
+-- adds one finished game to the class totals used by teacher mode
+--   bins: bin -> { seen, ok } for this game; mistakes: list of item ids missed in this game
+function M.add_class_stats(t, code, nick, correct, done, bins, mistakes, date)
+	if code == "" then return end
+	t.class_stats = t.class_stats or {}
+	local c = t.class_stats[code] or { games = 0, correct = 0, done = 0, players = {}, mistakes = {}, bins = {} }
+	t.class_stats[code] = c
+	c.games = c.games + 1
+	c.correct = c.correct + correct
+	c.done = c.done + done
+	c.last = date
+	if nick ~= "" then c.players[nick] = (c.players[nick] or 0) + 1 end
+	for _, id in ipairs(mistakes) do c.mistakes[id] = (c.mistakes[id] or 0) + 1 end
+	for bin, st in pairs(bins) do
+		c.bins[bin] = c.bins[bin] or { seen = 0, ok = 0 }
+		c.bins[bin].seen = c.bins[bin].seen + st.seen
+		c.bins[bin].ok = c.bins[bin].ok + st.ok
+	end
 end
 
 return M

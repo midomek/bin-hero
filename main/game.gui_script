@@ -247,6 +247,7 @@ function screens.menu(self)
 		{ T(self, "guide"), "f2c230", "2a2a2a", function() self.guide_page = 1; show(self, "guide") end },
 		{ T(self, "quiz_menu"), "f57c00", "ffffff", function() self.result = nil; start_quiz(self) end },
 		{ T(self, "class"), "7a4a24", "ffffff", function() show(self, "class") end },
+		{ T(self, "teacher"), "5e35b1", "ffffff", function() show(self, "teacher") end },
 		{ T(self, "why"), "00897b", "ffffff", function() self.fact = 1; show(self, "why") end },
 		{ T(self, "settings"), "455a64", "ffffff", function() show(self, "settings") end },
 	}
@@ -428,6 +429,13 @@ local function record(self, it, ok)
 	bs[it.bin] = bs[it.bin] or { seen = 0, ok = 0 }
 	bs[it.bin].seen = bs[it.bin].seen + 1
 	if ok then bs[it.bin].ok = bs[it.bin].ok + 1 end
+	-- the same numbers for this game only (they go to the class totals at the end)
+	if self.session_bins then
+		local sb = self.session_bins
+		sb[it.bin] = sb[it.bin] or { seen = 0, ok = 0 }
+		sb[it.bin].seen = sb[it.bin].seen + 1
+		if ok then sb[it.bin].ok = sb[it.bin].ok + 1 end
+	end
 end
 
 local function shuffled(self, list)
@@ -603,6 +611,7 @@ local function game_over(self)
 	end
 	s.games = (s.games or 0) + 1
 	self.result.saved = store.add_score(s, s.class_code, s.nick, self.score, self.mode, os.date("%d.%m.%Y"))
+	store.add_class_stats(s, s.class_code, s.nick, self.correct, self.done, self.session_bins, self.session_mistakes, os.date("%d.%m.%Y"))
 	store.save(s)
 	show(self, "over")
 end
@@ -792,7 +801,7 @@ local function start_game(self, mode, level)
 	self.score, self.lives, self.streak, self.best_streak = 0, 3, 0, 0
 	self.correct, self.done, self.spawned = 0, 0, 0
 	self.traps_seen, self.traps_ok = 0, 0
-	self.session_mistakes, self.recent = {}, {}
+	self.session_mistakes, self.recent, self.session_bins = {}, {}, {}
 	self.tut_step, self.tut_ui, self.highlight_bin = 1, nil, nil
 	self.spawn_t = 0.4
 	self.paused = false
@@ -1269,6 +1278,167 @@ function screens.why(self)
 		show(self, "why")
 	end, 0.9)
 	button(self, r, W / 2, 150, 220, 80, T(self, "back"), "00897b", "ffffff", function()
+		show(self, "menu")
+	end)
+end
+
+---------------------------------------------------------------------------
+-- teacher mode: a summary of the class's games on this device, to copy, print or download
+---------------------------------------------------------------------------
+
+local function class_top_mistakes(c, n)
+	local list = {}
+	for id, k in pairs(c.mistakes) do
+		if data.BY_ID[id] then list[#list + 1] = { it = data.BY_ID[id], n = k } end
+	end
+	table.sort(list, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.it.id < b.it.id end)
+	while #list > n do table.remove(list) end
+	return list
+end
+
+local function pct(ok, seen) return seen > 0 and math.floor(100 * ok / seen + 0.5) or nil end
+
+-- plain-text summary (also the base of the printable page)
+local function class_summary(self, code)
+	local c = self.save.class_stats[code]
+	local L = self.save.lang
+	local out = {}
+	local function add(line) out[#out + 1] = line end
+	local players = 0
+	for _ in pairs(c.players) do players = players + 1 end
+	add("Bin Hero - " .. T(self, "t_summary") .. " " .. code .. " (" .. os.date("%d.%m.%Y") .. ")")
+	add(T(self, "t_games") .. ": " .. c.games .. "   " .. T(self, "t_players") .. ": " .. players .. "   " .. T(self, "accuracy") .. ": " .. (pct(c.correct, c.done) or 0) .. "%")
+	add("")
+	add(T(self, "t_top") .. ":")
+	for i, m in ipairs(class_top_mistakes(c, 5)) do
+		add(i .. ". " .. m.it[L] .. " (" .. m.n .. "x) -> " .. data.BINS[m.it.bin][L] .. ". " .. m.it.why[L])
+	end
+	add("")
+	local parts = {}
+	for _, key in ipairs(ORDER) do
+		local st = c.bins[key]
+		local p = st and pct(st.ok, st.seen)
+		parts[#parts + 1] = data.BINS[key]["short_" .. L] .. " " .. (p and (p .. "%") or "-")
+	end
+	add(T(self, "t_mastery") .. ": " .. table.concat(parts, " | "))
+	local board = self.save.boards[code] or {}
+	if #board > 0 then
+		local sc = {}
+		for i = 1, math.min(10, #board) do sc[#sc + 1] = board[i].nick .. " " .. board[i].score end
+		add(T(self, "t_scores") .. ": " .. table.concat(sc, ", "))
+	end
+	add("")
+	add(T(self, "t_plan"))
+	return table.concat(out, "\n"), out
+end
+
+-- runs a small piece of JavaScript with the summary; only in the browser build
+local function export(self, kind, code)
+	local txt, lines = class_summary(self, code)
+	if not html5 then
+		print(txt)
+		return
+	end
+	local payload = json.encode({ text = txt, lines = lines, title = "Bin Hero - " .. code, kind = kind,
+		file = "binhero-" .. code .. "-" .. os.date("%Y%m%d") })
+	html5.run([[(function(d){
+		window.bhExport = d;
+		function download(name, body, type) {
+			var a = document.createElement('a');
+			a.href = URL.createObjectURL(new Blob([body], { type: type }));
+			a.download = name; document.body.appendChild(a); a.click(); a.remove();
+		}
+		function esc(s) { return String(s).replace(/[&<>]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); }
+		if (d.kind === 'copy') {
+			var fallback = function() { var t = document.createElement('textarea'); t.value = d.text; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); } catch (e) {} t.remove(); };
+			try { navigator.clipboard.writeText(d.text).catch(fallback); } catch (e) { fallback(); }
+		} else if (d.kind === 'txt') {
+			download(d.file + '.txt', d.text, 'text/plain;charset=utf-8');
+		} else {
+			var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(d.title) + '</title>' +
+				'<style>body{font-family:Arial,sans-serif;max-width:720px;margin:32px auto;color:#1d2a33}h1{color:#1e8a46}' +
+				'li{margin:6px 0}p{line-height:1.5}</style></head><body><h1>' + esc(d.lines[0]) + '</h1>';
+			var list = false;
+			for (var i = 1; i < d.lines.length; i++) {
+				var l = d.lines[i];
+				if (/^\d+\. /.test(l)) { if (!list) { html += '<ol>'; list = true; } html += '<li>' + esc(l.replace(/^\d+\. /, '')) + '</li>'; }
+				else { if (list) { html += '</ol>'; list = false; } if (l) html += '<p>' + esc(l) + '</p>'; }
+			}
+			html += (list ? '</ol>' : '') + '<script>window.onload=function(){window.print();}<\/script></body></html>';
+			var w = window.open('', '_blank');
+			if (w) { w.document.write(html); w.document.close(); } else { download(d.file + '.html', html, 'text/html;charset=utf-8'); }
+		}
+	})(]] .. payload .. [[)]])
+end
+
+function screens.teacher(self)
+	local r = self.root
+	local s = self.save
+	background(self, r, "ede7f6")
+	text(r, W / 2, 1210, T(self, "teacher"), 0.9, "4527a0")
+	local code = s.class_code
+	local c = code ~= "" and s.class_stats[code] or nil
+	if not c then
+		text(r, W / 2, 1060, code == "" and T(self, "t_nocode") or T(self, "t_nogames"), 0.5, "1d2a33", 620)
+		button(self, r, W / 2, 900, 460, 88, T(self, "class"), "7a4a24", "ffffff", function()
+			show(self, "class")
+		end, 0.55)
+	else
+		local players = 0
+		for _ in pairs(c.players) do players = players + 1 end
+		text(r, W / 2, 1150, T(self, "t_summary") .. " " .. code .. "  ·  " .. T(self, "t_device"), 0.4, "3b4a54", 660)
+		-- three big numbers
+		local tiles = { { tostring(c.games), T(self, "t_games") }, { tostring(players), T(self, "t_players") },
+			{ (pct(c.correct, c.done) or 0) .. "%", T(self, "accuracy") } }
+		for i, t in ipairs(tiles) do
+			local x = W / 2 + (i - 2) * 220
+			box(r, x, 1050, 200, 120, "ffffff")
+			text(r, x, 1070, t[1], 0.95, "4527a0")
+			text(r, x, 1015, t[2], 0.34, "5d6d77")
+		end
+		text(r, 40, 950, T(self, "t_top") .. ":", 0.46, "1d2a33", nil, gui.PIVOT_W)
+		local top = class_top_mistakes(c, 5)
+		if #top == 0 then text(r, W / 2, 890, T(self, "t_nomistakes"), 0.42, "1e8a46", 620) end
+		for i, m in ipairs(top) do
+			local y = 900 - (i - 1) * 68
+			box(r, W / 2, y, 660, 62, "ffffffdd")
+			text(r, 50, y, i .. ".", 0.4, "5d6d77", nil, gui.PIVOT_W)
+			local ic = box(r, 105, y, 1, 1, "00000000")
+			gui.set_scale(ic, vmath.vector3(0.5, 0.5, 1))
+			icons.draw(ic, m.it.icon)
+			text(r, 150, y, name_of(self, m.it) .. "  (" .. m.n .. "x)", 0.38, "1d2a33", nil, gui.PIVOT_W)
+			local b = data.BINS[m.it.bin]
+			local chip = box(r, 590, y, 170, 34, b.color)
+			text(chip, 0, 0, "> " .. bin_short(self, m.it.bin), 0.26, b.text)
+		end
+		-- class mastery per bin
+		text(r, 40, 540, T(self, "t_mastery") .. ":", 0.42, "1d2a33", nil, gui.PIVOT_W)
+		for i, key in ipairs(ORDER) do
+			local b = data.BINS[key]
+			local x = 70 + (i - 1) * 116
+			local st = c.bins[key]
+			local p = st and pct(st.ok, st.seen)
+			local tile = box(r, x, 490, 100, 40, b.color)
+			text(tile, 0, 0, bin_short(self, key), 0.24, b.text)
+			text(r, x, 448, p and (p .. "%") or "-", 0.38, "1d2a33")
+		end
+		text(r, W / 2, 392, T(self, "t_plan"), 0.32, "3b4a54", 660)
+		local exported = self.exported
+		button(self, r, W / 2 - 220, 290, 200, 76, T(self, "t_copy"), "5e35b1", "ffffff", function()
+			export(self, "copy", code); self.exported = "copy"; show(self, "teacher")
+		end, 0.4)
+		button(self, r, W / 2, 290, 200, 76, T(self, "t_print"), "5e35b1", "ffffff", function()
+			export(self, "print", code); self.exported = "print"; show(self, "teacher")
+		end, 0.4)
+		button(self, r, W / 2 + 220, 290, 200, 76, T(self, "t_txt"), "5e35b1", "ffffff", function()
+			export(self, "txt", code); self.exported = "txt"; show(self, "teacher")
+		end, 0.4)
+		if exported then
+			text(r, W / 2, 228, T(self, "t_done_" .. exported), 0.36, "1e8a46")
+			self.exported = nil
+		end
+	end
+	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "4527a0", "ffffff", function()
 		show(self, "menu")
 	end)
 end
