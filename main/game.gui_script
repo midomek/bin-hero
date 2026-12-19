@@ -65,13 +65,46 @@ local function box(parent, x, y, w, h, col)
 	return n
 end
 
-local function circle(parent, x, y, d, col)
-	local n = gui.new_pie_node(vmath.vector3(x, y, 0), vmath.vector3(d, d, 0))
-	gui.set_outer_bounds(n, gui.PIEBOUNDS_ELLIPSE)
-	gui.set_perimeter_vertices(n, 48)
-	gui.set_color(n, C(col))
+-- a node showing one image of a texture atlas ("ui", "items" or "bg")
+local function sprite(parent, x, y, w, h, atlas, anim, col)
+	local n = gui.new_box_node(vmath.vector3(x, y, 0), vmath.vector3(w, h, 0))
+	gui.set_texture(n, atlas)
+	gui.play_flipbook(n, anim)
+	gui.set_color(n, C(col or "ffffff"))
 	if parent then gui.set_parent(n, parent) end
 	return n
+end
+
+local function circle(parent, x, y, d, col)
+	return sprite(parent, x, y, d, d, "ui", "circle", col)
+end
+
+-- rounded rectangle: a white rounded-corner image stretched with slice-9, tinted `col`
+local RADII = { 8, 14, 22, 32 }
+local function rbox(parent, x, y, w, h, col, radius)
+	radius = radius or 14
+	local r = RADII[1]
+	for _, v in ipairs(RADII) do if v <= radius then r = v end end
+	if r * 2 > math.min(w, h) then
+		for i = #RADII, 1, -1 do if RADII[i] * 2 <= math.min(w, h) then r = RADII[i] break end end
+	end
+	local n = sprite(parent, x, y, w, h, "ui", "rr" .. r, col)
+	gui.set_slice9(n, vmath.vector4(r + 3, r + 3, r + 3, r + 3))
+	return n
+end
+
+-- soft blurred drop shadow under a w x h rectangle
+local function soft_shadow(parent, x, y, w, h, alpha)
+	local n = sprite(parent, x, y, w + 56, h + 56, "ui", "shadow", "1b2630")
+	gui.set_slice9(n, vmath.vector4(40, 40, 40, 40))
+	gui.set_color(n, vmath.vector4(0.1, 0.14, 0.18, alpha or 0.35))
+	return n
+end
+
+-- a raised card: soft shadow, then a rounded face
+local function panel(parent, x, y, w, h, col, radius, depth)
+	soft_shadow(parent, x, y - (depth or 6), w, h, 0.32)
+	return rbox(parent, x, y, w, h, col or "fffcf5", radius or 22)
 end
 
 local function text(parent, x, y, str, scale, col, width, pivot)
@@ -90,6 +123,44 @@ local function text(parent, x, y, str, scale, col, width, pivot)
 	return n
 end
 
+-- width of a string in a GUI font, in font units (before node scale)
+local font_res = {}
+local function text_width(font, str)
+	font_res[font] = font_res[font] or gui.get_font_resource(font)
+	return resource.get_text_metrics(font_res[font], str).width
+end
+
+-- headline text in the rounded display font (Titan One); optional outline colour and a max width
+-- (the text shrinks to fit instead of running out of its button)
+local function title_text(parent, x, y, str, scale, col, outline, maxw, pivot)
+	local n = gui.new_text_node(vmath.vector3(x, y, 0), str)
+	gui.set_font(n, "title")
+	gui.set_color(n, C(col or "1d2a33"))
+	gui.set_outline(n, outline and C(outline) or vmath.vector4(0, 0, 0, 0))
+	gui.set_shadow(n, vmath.vector4(0, 0, 0, 0))
+	if maxw then
+		local mw = text_width("title", str)
+		if mw * scale > maxw then scale = maxw / mw end
+	end
+	gui.set_scale(n, vmath.vector3(scale, scale, 1))
+	if pivot then gui.set_pivot(n, pivot) end
+	if parent then gui.set_parent(n, parent) end
+	return n
+end
+
+-- screen heading: display font with a white outline
+local function heading(r, y, str, col, scale)
+	return title_text(r, W / 2, y, str, (scale or 1.0) * 0.86, col or "1d2a33", "ffffff", 660)
+end
+
+-- darker / lighter version of a hex colour (for button lips and outlines)
+local function tone(hex, f)
+	local c = C(hex)
+	if f < 1 then return vmath.vector4(c.x * f, c.y * f, c.z * f, c.w) end
+	local t = f - 1
+	return vmath.vector4(c.x + (1 - c.x) * t, c.y + (1 - c.y) * t, c.z + (1 - c.z) * t, c.w)
+end
+
 local SAVE -- the save table, so helpers without `self` can read the settings
 
 local function play_sound(name)
@@ -101,51 +172,52 @@ local function RM(self) return self.save.reduced_motion == true end
 -- text scale for reading text (reasons, rules, facts); bigger when "large text" is on
 local function TS(self, s) return self.save.large_text and s * 1.2 or s end
 
+-- a chunky "3D" button: soft shadow, a darker lip underneath, the face, and a glossy top half
 local function button(self, parent, x, y, w, h, label, col, tcol, fn, scale)
-	box(parent, x + 4, y - 6, w, h, "00000030")
-	local b = box(parent, x, y, w, h, col)
-	text(b, 0, 2, label, scale or 0.62, tcol or "ffffff")
+	local light = col == "ffffff" or col == "f4f7f5" or col == "fffcf5"
+	soft_shadow(parent, x, y - 8, w, h, 0.28)
+	local rad = math.min(22, h / 2.6)
+	local lip = rbox(parent, x, y - 6, w, h, col, rad)
+	gui.set_color(lip, light and C("c9d3dc") or tone(col, 0.72))
+	local b = rbox(parent, x, y, w, h, col, rad)
+	local gloss = rbox(b, 0, h * 0.22, w - 12, h * 0.46, "ffffff", rad - 4)
+	gui.set_color(gloss, vmath.vector4(1, 1, 1, light and 0.0 or 0.14))
+	if label ~= "" then
+		title_text(b, 0, 1, label, (scale or 0.62) * 0.92, tcol or "ffffff", nil, w - 24)
+	end
 	self.buttons[#self.buttons + 1] = { node = b, fn = fn }
 	return b
 end
 
+-- heart: an outline, the fill (the part that changes colour) and a shine
 local function heart(parent, x, y, col)
 	local h = box(parent, x, y, 1, 1, "00000000")
-	local d = box(h, 0, -5, 22, 22, col)
-	gui.set_euler(d, vmath.vector3(0, 0, 45))
-	return { circle(h, -8, 5, 22, col), circle(h, 8, 5, 22, col), d, root = h }
+	sprite(h, 0, -2, 46, 46, "ui", "heart", "00000030")
+	local o = sprite(h, 0, 0, 46, 46, "ui", "heart", "7f1d1d")
+	local f = sprite(h, 0, 0, 40, 40, "ui", "heart", col)
+	local s = sprite(h, 0, 0, 40, 40, "ui", "heart_hl", "ffffff80")
+	return { f, root = h, outline = o, shine = s }
 end
 
 local function set_heart(parts, col)
 	for _, n in ipairs(parts) do gui.set_color(n, C(col)) end
+	local off = col ~= "e53935"
+	if parts.outline then gui.set_color(parts.outline, off and C("8d9aa3") or C("7f1d1d")) end
+	if parts.shine then gui.set_color(parts.shine, off and C("ffffff40") or C("ffffff80")) end
 end
 
--- five-pointed star: five long rhombi ("kites") from the centre to each tip plus a pentagon in the middle.
--- A rhombus is a square box turned 45 degrees inside a parent with a non-uniform scale.
+-- five-pointed star with rounded tips (an image), plus an outline and a shine when it is opaque
 local function star(parent, x, y, size, col)
 	local root = box(parent, x, y, 1, 1, "00000000")
-	local Ro = size * 0.5      -- centre to tip
-	local w = size * 0.14      -- half-width of each arm
 	local c = C(col)
-	for k = 0, 4 do
-		local arm = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(1, 1, 0))
-		gui.set_color(arm, C("00000000"))
-		gui.set_euler(arm, vmath.vector3(0, 0, 90 + 72 * k))
-		gui.set_parent(arm, root)
-		local sc = gui.new_box_node(vmath.vector3(Ro * 0.5, 0, 0), vmath.vector3(1, 1, 0))
-		gui.set_color(sc, C("00000000"))
-		gui.set_scale(sc, vmath.vector3(Ro / 141.42, 2 * w / 141.42, 1))
-		gui.set_parent(sc, arm)
-		local sq = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(100, 100, 0))
-		gui.set_euler(sq, vmath.vector3(0, 0, 45))
-		gui.set_color(sq, c)
-		gui.set_parent(sq, sc)
+	if c.w < 1 then
+		sprite(root, 0, 0, size, size, "ui", "star", col)
+		return root
 	end
-	local p = gui.new_pie_node(vmath.vector3(0, 0, 0), vmath.vector3(size * 0.34, size * 0.34, 0))
-	gui.set_outer_bounds(p, gui.PIEBOUNDS_ELLIPSE)
-	gui.set_perimeter_vertices(p, 10)
-	gui.set_color(p, c)
-	gui.set_parent(p, root)
+	local o = sprite(root, 0, 0, size * 1.08, size * 1.08, "ui", "star", col)
+	gui.set_color(o, tone(col, 0.62))
+	sprite(root, 0, 0, size * 0.94, size * 0.94, "ui", "star", col)
+	sprite(root, 0, 0, size * 0.94, size * 0.94, "ui", "star_hl", "ffffff70")
 	return root
 end
 
@@ -153,33 +225,7 @@ end
 -- paper = square, metal & plastic = diamond, glass = circle, bio = leaf, mixed = cross, drop-off = "!"
 local function symbol(parent, x, y, size, key, col)
 	local root = box(parent, x, y, 1, 1, "00000000")
-	local c = col or "ffffff"
-	if key == "paper" then
-		box(root, 0, 0, size * 0.78, size * 0.78, c)
-	elseif key == "yellow" then
-		gui.set_euler(box(root, 0, 0, size * 0.66, size * 0.66, c), vmath.vector3(0, 0, 45))
-	elseif key == "glass" then
-		circle(root, 0, 0, size * 0.86, c)
-	elseif key == "bio" then
-		local leaf = gui.new_pie_node(vmath.vector3(0, 0, 0), vmath.vector3(size * 0.5, size * 0.95, 0))
-		gui.set_outer_bounds(leaf, gui.PIEBOUNDS_ELLIPSE)
-		gui.set_perimeter_vertices(leaf, 24)
-		gui.set_color(leaf, C(c))
-		gui.set_euler(leaf, vmath.vector3(0, 0, -40))
-		gui.set_parent(leaf, root)
-	elseif key == "mixed" then
-		gui.set_euler(box(root, 0, 0, size * 0.95, size * 0.24, c), vmath.vector3(0, 0, 45))
-		gui.set_euler(box(root, 0, 0, size * 0.95, size * 0.24, c), vmath.vector3(0, 0, -45))
-	else
-		local ring = gui.new_pie_node(vmath.vector3(0, 0, 0), vmath.vector3(size * 0.95, size * 0.95, 0))
-		gui.set_outer_bounds(ring, gui.PIEBOUNDS_ELLIPSE)
-		gui.set_perimeter_vertices(ring, 24)
-		gui.set_inner_radius(ring, size * 0.33)
-		gui.set_color(ring, C(c))
-		gui.set_parent(ring, root)
-		box(root, 0, size * 0.08, size * 0.14, size * 0.34, c)
-		box(root, 0, -size * 0.24, size * 0.14, size * 0.13, c)
-	end
+	sprite(root, 0, 0, size * 1.1, size * 1.1, "ui", "sym_" .. key, col or "ffffff")
 	return root
 end
 
@@ -188,24 +234,23 @@ local function draw_bin(parent, x, y, key, s, key_number)
 	local b = data.BINS[key]
 	local root = box(parent, x, y, 1, 1, "00000000")
 	gui.set_scale(root, vmath.vector3(s, s, 1))
-	box(root, 4, -14, 108, 150, "00000025")
-	local body = box(root, 0, -10, 108, 150, b.color)
-	box(root, 0, 46, 108, 4, b.lid)
-	local lid = box(root, 0, 72, 118, 22, b.lid)
-	box(root, 0, 87, 36, 8, b.lid)
-	local ic = box(root, 0, 18, 1, 1, "00000000")
-	gui.set_scale(ic, vmath.vector3(0.8, 0.8, 1))
+	local body = sprite(root, 0, 0, 132, 200, "ui", "bin_" .. key)
+	-- round label sticker with what goes in
+	circle(root, 0, 11, 70, "00000030")
+	circle(root, 0, 14, 68, "ffffffee")
+	local ic = box(root, 0, 14, 1, 1, "00000000")
+	gui.set_scale(ic, vmath.vector3(0.84, 0.84, 1))
 	icons.draw(ic, b.icon)
 	if key_number then
-		text(lid, 0, 1, tostring(key_number), 0.36, "ffffffcc")
+		title_text(root, 0, 75, tostring(key_number), 0.36, "ffffffdd")
 	end
-	symbol(root, -40, 40, 20, key, b.text)
+	symbol(root, -38, 42, 20, key, b.text)
 	return root, body
 end
 
 local function set_bin_label(self, root, key)
 	local b = data.BINS[key]
-	text(root, 0, -52, bin_name(self, key), 0.3, b.text, 100)
+	text(root, 0, -46, bin_name(self, key), 0.29, b.text, 96)
 end
 
 ---------------------------------------------------------------------------
@@ -229,92 +274,149 @@ local function show(self, name)
 	self.root = box(nil, 0, 0, 0, 0, "ffffff")
 	self.screen = name
 	screens[name](self)
+	-- screen transition: the new screen fades in from the page colour and settles from slightly lower
+	local curtain = box(self.root, W / 2, H / 2, W + 80, H + 80, "f4fbf6")
+	gui.animate(curtain, "color.w", 0, gui.EASING_OUTQUAD, 0.22, 0, function(_, n) gui.delete_node(n) end)
+	if not RM(self) and name ~= "play" then
+		gui.set_position(self.root, vmath.vector3(0, -14, 0))
+		gui.animate(self.root, "position.y", 0, gui.EASING_OUTCUBIC, 0.22)
+	end
 end
 
-local function background(self, r, tint)
-	box(r, W / 2, H / 2, W, H, tint or "e8f5ec")
-	circle(r, 110, 1160, 300, "d6eedd")
-	circle(r, 650, 960, 220, "dcf1e3")
-	circle(r, 60, 560, 200, "dcf1e3")
-	circle(r, 680, 380, 280, "d6eedd")
+-- full-screen scene behind a screen: one of the room pictures ("menu", "kitchen", "school", "bathroom",
+-- "garage", "boss") or the soft "paper" backdrop; `wash` lays a see-through colour on top for readability
+local function background(self, r, tint, scene, wash)
+	sprite(r, W / 2, H / 2, W, H, "bg", scene or "paper")
+	if tint then
+		local t = box(r, W / 2, H / 2, W, H, tint)
+		gui.set_color(t, vmath.vector4(gui.get_color(t).x, gui.get_color(t).y, gui.get_color(t).z, wash or 0.55))
+	elseif wash then
+		local t = box(r, W / 2, H / 2, W, H, "ffffff")
+		gui.set_color(t, vmath.vector4(1, 1, 1, wash))
+	end
 end
 
+-- the room scene of the current game
+local function play_scene(self)
+	if self.mode == "level" then
+		local lv = data.LEVELS[self.level]
+		return lv.boss and "boss" or lv.room
+	end
+	if self.mode == "tutorial" then return "kitchen" end
+	if self.mode == "daily" then return "school" end
+	return "menu"
+end
+
+-- "BIN HERO" in the display font: one bin colour per letter, white outline, a drop shadow,
+-- letters that pop in one after another and then bob gently (still when reduced motion is on)
 local function draw_title(self, r, y, scale)
 	local word = "BIN HERO"
-	local cols = { "1f5fbf", "e0a800", "1e8a46", "ffffff", "7a4a24", "2b2d31", "c62e2e", "1f5fbf" }
-	-- approximate letter widths (in em) of Atkinson Hyperlegible Bold, used to centre the word
-	local EM = { B = 0.64, I = 0.30, N = 0.74, H = 0.74, E = 0.60, R = 0.66, O = 0.78, [" "] = 0.32 }
-	local widths, total = {}, 0
+	local cols = { "2f6fd6", "f2b822", "22a356", "ffffff", "8a5530", "3a3d44", "d93a3a", "2f6fd6" }
+	local nodes, widths, total = {}, {}, 0
 	for i = 1, #word do
-		local w = (EM[word:sub(i, i)] or 0.65) * 48 * scale + 4 * scale
-		widths[i] = w
-		total = total + w
+		local ch = word:sub(i, i)
+		local n = title_text(r, 0, y, ch == " " and "I" or ch, scale, cols[i], "ffffff")
+		local w = text_width("title", ch == " " and "I" or ch) * scale
+		if ch == " " then w = w * 0.6 end
+		gui.delete_node(n)
+		widths[i] = w + 2 * scale
+		total = total + widths[i]
 	end
 	local x = W / 2 - total / 2
 	for i = 1, #word do
 		local ch = word:sub(i, i)
 		if ch ~= " " then
-			text(r, x + widths[i] / 2 + 5, y - 7, ch, scale, "00000033")
-			text(r, x + widths[i] / 2, y, ch, scale, cols[i])
+			local cx = x + widths[i] / 2
+			local holder = box(r, cx, y, 1, 1, "00000000")
+			title_text(holder, 4, -9, ch, scale, "1d2a3355", "1d2a3355")
+			title_text(holder, 0, 0, ch, scale, cols[i], cols[i] == "ffffff" and "2f6fd6" or "ffffff")
+			if not RM(self) then
+				gui.set_scale(holder, vmath.vector3(0.01, 0.01, 1))
+				gui.animate(holder, "scale", vmath.vector3(1, 1, 1), gui.EASING_OUTBACK, 0.45, 0.05 * i)
+				gui.animate(holder, "position.y", y + 10, gui.EASING_INOUTSINE, 1.1, 0.6 + 0.12 * i, nil, gui.PLAYBACK_LOOP_PINGPONG)
+			end
+			nodes[#nodes + 1] = holder
 		end
 		x = x + widths[i]
 	end
+	return nodes
 end
 
 function screens.menu(self)
 	local r = self.root
-	background(self, r)
-	draw_title(self, r, 1060, 2.2)
-	text(r, W / 2, 960, T(self, "subtitle"), 0.7, "2e5a3c")
+	background(self, r, nil, "menu")
+	-- a soft white haze over the lower half, so the buttons read well on the grass
+	local haze = sprite(r, W / 2, 330, W, 660, "ui", "grad", "ffffff")
+	gui.set_color(haze, vmath.vector4(1, 1, 1, 0.75))
+	box(r, W / 2, 0, W, 2, "00000000")
+
+	local glow = sprite(r, W / 2, 1075, 760, 330, "ui", "glow", "ffffff")
+	gui.set_color(glow, vmath.vector4(1, 1, 1, 0.75))
+	draw_title(self, r, 1070, 2.15)
+	-- subtitle ribbon
+	local rib = panel(r, W / 2, 975, 430, 58, "ffffff", 29, 4)
+	title_text(rib, 0, 1, T(self, "subtitle"), 0.56, "1f7a43", nil, 400)
 
 	for i, key in ipairs(ORDER) do
-		local b = draw_bin(r, 85 + (i - 1) * 110, 820, key, 0.78)
+		local b = draw_bin(r, 85 + (i - 1) * 110, 828, key, 0.76)
 		set_bin_label(self, b, key)
+		if not RM(self) then
+			gui.animate(b, "position.y", 838, gui.EASING_INOUTSINE, 0.9, 0.15 * i, nil, gui.PLAYBACK_LOOP_PINGPONG)
+		end
 	end
 
-	button(self, r, W / 2, 664, 520, 100, T(self, "play"), "1e8a46", "ffffff", function()
+	local play = button(self, r, W / 2, 664, 520, 100, T(self, "play"), "22a356", "ffffff", function()
 		if self.save.tutorial_done then show(self, "levels") else self.start_game(self, "tutorial") end
-	end, 0.8)
-	button(self, r, 60, 1226, 76, 58, "?", "ffffff", "1d2a33", function()
+	end, 1.0)
+	if not RM(self) then
+		gui.animate(play, "scale", vmath.vector3(1.035, 1.035, 1), gui.EASING_INOUTSINE, 0.8, 0.5, nil, gui.PLAYBACK_LOOP_PINGPONG)
+	end
+	sprite(play, -200, 0, 40, 40, "ui", "sparkle", "ffffffcc")
+	sprite(play, 200, 0, 40, 40, "ui", "sparkle", "ffffffcc")
+	button(self, r, 60, 1226, 76, 62, "?", "ffffff", "1d2a33", function()
 		self.start_game(self, "tutorial")
-	end, 0.6)
+	end, 0.7)
 	-- the other modes in a two-column grid
 	local entries = {
-		{ T(self, "endless"), "2e7d5b", "ffffff", function() self.start_game(self, "free") end },
-		{ T(self, "daily") .. " " .. os.date("%d.%m"), "1f5fbf", "ffffff", function() self.start_game(self, "daily") end },
-		{ T(self, "guide"), "f2c230", "2a2a2a", function() self.guide_page = 1; show(self, "guide") end },
-		{ T(self, "quiz_menu"), "f57c00", "ffffff", function() self.result = nil; start_quiz(self) end },
-		{ T(self, "class"), "7a4a24", "ffffff", function() show(self, "class") end },
-		{ T(self, "teacher"), "5e35b1", "ffffff", function() show(self, "teacher") end },
-		{ T(self, "why"), "00897b", "ffffff", function() self.fact = 1; show(self, "why") end },
-		{ T(self, "settings"), "455a64", "ffffff", function() show(self, "settings") end },
+		{ T(self, "endless"), "2f9e6e", "ffffff", function() self.start_game(self, "free") end },
+		{ T(self, "daily") .. " " .. os.date("%d.%m"), "2f6fd6", "ffffff", function() self.start_game(self, "daily") end },
+		{ T(self, "guide"), "f2b822", "3a2c00", function() self.guide_page = 1; show(self, "guide") end },
+		{ T(self, "quiz_menu"), "f07b1f", "ffffff", function() self.result = nil; start_quiz(self) end },
+		{ T(self, "class"), "9a6232", "ffffff", function() show(self, "class") end },
+		{ T(self, "teacher"), "6c4bd1", "ffffff", function() show(self, "teacher") end },
+		{ T(self, "why"), "14a08f", "ffffff", function() self.fact = 1; show(self, "why") end },
+		{ T(self, "settings"), "56677a", "ffffff", function() show(self, "settings") end },
 	}
 	for i, e in ipairs(entries) do
 		local col = (i - 1) % 2
 		local row = math.floor((i - 1) / 2)
-		button(self, r, W / 2 + (col == 0 and -133 or 133), 556 - row * 86, 254, 74, e[1], e[2], e[3], e[4], 0.44)
+		button(self, r, W / 2 + (col == 0 and -133 or 133), 556 - row * 86, 254, 72, e[1], e[2], e[3], e[4], 0.5)
 	end
 
 	local s = self.save
 	local db = (s.daily_date == today_str()) and s.daily_best or 0
 	local stars = 0
 	for _, lv in ipairs(data.LEVELS) do stars = stars + (s.levels[lv.id] or 0) end
-	text(r, W / 2, 218, T(self, "stars") .. ": " .. stars .. "/" .. (#data.LEVELS * 3) .. "     " .. T(self, "best") .. ": " .. s.best .. "     " .. T(self, "daily_best") .. ": " .. db, 0.44, "1d2a33", 660)
+	local info = rbox(r, W / 2, 210, 640, s.class_code ~= "" and 80 or 50, "ffffff", 22)
+	gui.set_color(info, vmath.vector4(1, 1, 1, 0.8))
+	local sy = s.class_code ~= "" and 228 or 210
+	star(r, 82, sy, 30, "ffc107")
+	text(r, 104, sy, T(self, "stars") .. ": " .. stars .. "/" .. (#data.LEVELS * 3) .. "     " .. T(self, "best") .. ": " .. s.best .. "     " .. T(self, "daily_best") .. ": " .. db, 0.42, "1d2a33", nil, gui.PIVOT_W)
 	if s.class_code ~= "" then
-		text(r, W / 2, 184, T(self, "class_title") .. ": " .. s.class_code .. (s.nick ~= "" and ("  ·  " .. s.nick) or ""), 0.42, "2e5a3c")
+		text(r, W / 2, 190, T(self, "class_title") .. ": " .. s.class_code .. (s.nick ~= "" and ("  ·  " .. s.nick) or ""), 0.4, "1f7a43")
 	end
-	text(r, W / 2, 106, T(self, "goal"), 0.38, "3b4a54", 640)
+	text(r, W / 2, 112, T(self, "goal"), 0.38, "33434d", 640)
 
-	-- language toggle
+	-- language toggle: one pill with two halves
 	local pl, en = self.save.lang == "pl", self.save.lang == "en"
-	button(self, r, 600, 1226, 90, 58, "PL", pl and "1d2a33" or "ffffff", pl and "ffffff" or "1d2a33", function()
+	button(self, r, 600, 1226, 76, 62, "PL", pl and "1d2a33" or "ffffff", pl and "ffffff" or "1d2a33", function()
 		self.save.lang = "pl"; store.save(self.save); show(self, "menu")
-	end, 0.5)
-	button(self, r, 664, 1226, 90 - 30, 58, "EN", en and "1d2a33" or "ffffff", en and "ffffff" or "1d2a33", function()
+	end, 0.56)
+	button(self, r, 672, 1226, 64, 62, "EN", en and "1d2a33" or "ffffff", en and "ffffff" or "1d2a33", function()
 		self.save.lang = "en"; store.save(self.save); show(self, "menu")
-	end, 0.5)
+	end, 0.56)
 
-	text(r, W / 2, 40, "Cosmo Hacks 2026  ·  made with Defold  ·  v" .. sys.get_config_string("project.version", "1.0.0"), 0.36, "5d6d77")
+	text(r, W / 2, 40, "Cosmo Hacks 2026  ·  made with Defold  ·  v" .. sys.get_config_string("project.version", "1.0.0"), 0.36, "4d5d67")
 end
 
 ---------------------------------------------------------------------------
@@ -341,28 +443,32 @@ end
 
 function screens.levels(self)
 	local r = self.root
-	background(self, r)
-	text(r, W / 2, 1200, T(self, "levels"), 1.0, "1d2a33")
-	text(r, W / 2, 1130, T(self, "levels_info"), 0.42, "3b4a54", 620)
+	background(self, r, nil, "paper")
+	heading(r, 1200, T(self, "levels"), "1d2a33")
+	text(r, W / 2, 1130, T(self, "levels_info"), 0.42, "33434d", 620)
 	for i, lv in ipairs(data.LEVELS) do
 		local y = 1010 - (i - 1) * 165
 		local open = level_unlocked(self, i)
 		local col = lv.boss and "c62e2e" or data.ROOMS[lv.room].color
-		box(r, W / 2 + 5, y - 7, 640, 140, "00000025")
-		local card = box(r, W / 2, y, 640, 140, open and "fffdf7" or "e3e8e5")
-		box(card, -310, 0, 20, 140, open and col or "b0bec5")
-		local ic = box(card, -230, 6, 1, 1, "00000000")
-		gui.set_scale(ic, vmath.vector3(1.1, 1.1, 1))
+		local card = panel(r, W / 2, y, 640, 140, open and "fffcf5" or "e6ebe8", 26)
+		-- a little postcard of the room
+		local pc = rbox(card, -248, 0, 128, 120, open and col or "b0bec5", 22)
+		local scene = sprite(pc, 0, 0, 116, 108, "bg", lv.boss and "boss" or lv.room)
+		gui.set_color(scene, open and C("ffffff") or C("ffffff70"))
+		local ic = box(card, -230, -14, 1, 1, "00000000")
+		gui.set_scale(ic, vmath.vector3(0.9, 0.9, 1))
 		if lv.boss then
 			icons.draw(ic, "receipt")
-			local ic2 = box(card, -205, -4, 1, 1, "00000000")
-			gui.set_scale(ic2, vmath.vector3(0.8, 0.8, 1))
+			local ic2 = box(card, -270, -24, 1, 1, "00000000")
+			gui.set_scale(ic2, vmath.vector3(0.7, 0.7, 1))
 			icons.draw(ic2, "bulb")
 		else
 			icons.draw(ic, data.ROOMS[lv.room].icon)
 		end
-		text(card, -150, 30, T(self, "level") .. " " .. i, 0.4, "5d6d77", nil, gui.PIVOT_W)
-		text(card, -150, -8, level_name(self, lv), 0.62, open and "1d2a33" or "78909c", nil, gui.PIVOT_W)
+		local badge = rbox(card, -150, 34, 120, 32, open and col or "b0bec5", 14)
+		gui.set_pivot(badge, gui.PIVOT_W)
+		title_text(badge, 60, 0, T(self, "level") .. " " .. i, 0.36, (lv.room == "kitchen" and open) and "3a2c00" or "ffffff", nil, 110)
+		title_text(card, -150, -6, level_name(self, lv), 0.56, open and "1d2a33" or "78909c", nil, 300, gui.PIVOT_W)
 		text(card, -150, -44, lv.n .. " " .. T(self, "items") .. (lv.boss and ("  ·  " .. T(self, "traps_only")) or ""), 0.36, "5d6d77", nil, gui.PIVOT_W)
 		if open then
 			stars_row(card, 215, 0, self.save.levels[lv.id] or 0, 56, 60)
@@ -372,14 +478,8 @@ function screens.levels(self)
 			end }
 		else
 			-- padlock
-			local lk = box(card, 230, -8, 44, 36, "90a4ae")
-			local sh = gui.new_pie_node(vmath.vector3(0, 22, 0), vmath.vector3(34, 34, 0))
-			gui.set_outer_bounds(sh, gui.PIEBOUNDS_ELLIPSE)
-			gui.set_fill_angle(sh, 180)
-			gui.set_inner_radius(sh, 11)
-			gui.set_color(sh, C("90a4ae"))
-			gui.set_parent(sh, lk)
-			box(lk, 0, 0, 8, 14, "eceff1")
+			circle(card, 230, 0, 90, "dfe5e2")
+			sprite(card, 230, 2, 58, 58, "ui", "lock", "90a4ae")
 		end
 	end
 	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "1d2a33", "ffffff", function()
@@ -391,37 +491,43 @@ function screens.intro(self)
 	local r = self.root
 	local lv = data.LEVELS[self.level]
 	local col = lv.boss and "c62e2e" or data.ROOMS[lv.room].color
-	background(self, r)
-	box(r, W / 2, 1150, W, 260, col)
-	text(r, W / 2, 1210, T(self, "level") .. " " .. self.level, 0.5, "ffffff")
-	text(r, W / 2, 1140, level_name(self, lv), 1.1, "ffffff", 680)
-	text(r, W / 2, 1060, lv.boss and T(self, "boss_info") or T(self, "room_info"), 0.42, "ffffff", 640)
+	background(self, r, nil, lv.boss and "boss" or lv.room, lv.boss and nil or 0.35)
+	local band = panel(r, W / 2, 1140, 680, 230, col, 32)
+	local dark = lv.room == "kitchen" and not lv.boss
+	local tc = dark and "3a2c00" or "ffffff"
+	title_text(band, 0, 76, T(self, "level") .. " " .. self.level, 0.5, tc)
+	title_text(band, 0, 14, level_name(self, lv), 1.0, tc, dark and "ffffff" or nil, 640)
+	text(band, 0, -64, lv.boss and T(self, "boss_info") or T(self, "room_info"), 0.42, tc, 620)
+	local wo = rbox(r, W / 2, 970, 300, 52, "c62e2e", 26)
 
 	-- the traps of this level, so the player can learn them before playing
 	local traps = {}
 	for _, it in ipairs(data.ITEMS) do
 		if it.trap and (lv.traps_only or it.room == lv.room) then traps[#traps + 1] = it end
 	end
-	text(r, W / 2, 970, T(self, "watch_out"), 0.5, "c62e2e")
+	title_text(wo, 0, 1, T(self, "watch_out"), 0.5, "ffffff", nil, 280)
 	local cols, cw, ch = 4, 160, 132
 	local shown = math.min(#traps, lv.boss and 12 or 8)
 	for k = 1, shown do
 		local it = traps[k]
 		local cx = W / 2 + (((k - 1) % cols) - (cols - 1) / 2) * cw
 		local cy = 880 - math.floor((k - 1) / cols) * ch
-		box(r, cx, cy, cw - 12, ch - 12, "ffffffd8")
-		local ic = box(r, cx, cy + 24, 1, 1, "00000000")
-		gui.set_scale(ic, vmath.vector3(0.62, 0.62, 1))
+		panel(r, cx, cy, cw - 12, ch - 12, "fffcf5", 18, 4)
+		local ic = box(r, cx, cy + 22, 1, 1, "00000000")
+		gui.set_scale(ic, vmath.vector3(0.8, 0.8, 1))
 		icons.draw(ic, it.icon)
 		text(r, cx, cy - 20, name_of(self, it), 0.28, "1d2a33", cw - 20)
 		local rb = data.BINS[it.bin]
-		local chip = box(r, cx, cy - 50, cw - 24, 22, rb.color)
-		text(chip, 0, 0, "> " .. bin_short(self, it.bin), 0.26, rb.text)
+		local chip = rbox(r, cx, cy - 48, cw - 26, 26, rb.color, 8)
+		symbol(chip, -(cw - 26) / 2 + 14, 0, 14, it.bin, rb.text)
+		text(chip, 8, 0, bin_short(self, it.bin), 0.25, rb.text, cw - 50)
 	end
 	local best = self.save.levels[lv.id] or 0
+	local sp = rbox(r, W / 2, 302, 660, 120, "ffffff", 26)
+	gui.set_color(sp, vmath.vector4(1, 1, 1, 0.85))
 	stars_row(r, W / 2, 330, best, 70, 80)
-	text(r, W / 2, 268, T(self, "stars_rule"), 0.38, "3b4a54", 640)
-	button(self, r, W / 2, 180, 460, 92, T(self, "start"), "1e8a46", "ffffff", function()
+	text(r, W / 2, 268, T(self, "stars_rule"), 0.38, "33434d", 640)
+	button(self, r, W / 2, 180, 460, 92, T(self, "start"), "22a356", "ffffff", function()
 		self.start_game(self, "level", self.level)
 	end, 0.8)
 	button(self, r, W / 2, 76, 300, 70, T(self, "back"), "1d2a33", "ffffff", function()
@@ -449,7 +555,8 @@ local function update_hud(self)
 end
 
 local function popup(self, str, x, y, col, scale)
-	local n = text(self.fx_layer or self.root, x, y, str, scale or 0.7, col)
+	scale = (scale or 0.7) * 0.9
+	local n = title_text(self.fx_layer or self.root, x, y, str, scale, col, "ffffff")
 	if not RM(self) then
 		gui.set_scale(n, vmath.vector3(0.2, 0.2, 1))
 		gui.animate(n, "scale", vmath.vector3(scale or 0.7, scale or 0.7, 1), gui.EASING_OUTBACK, 0.2)
@@ -510,13 +617,16 @@ local function spawn(self)
 	local it = pick_item(self)
 	local x = 80 + self.rng:next() * (W - 160)
 	if self.mode == "tutorial" then x = W / 2 end
-	local node = box(self.layer, x, SPAWN_Y, CARD_W, CARD_H, "00000028")
-	box(node, -4, 4, CARD_W, CARD_H, "d8d2c4")
-	box(node, -4, 4, CARD_W - 4, CARD_H - 4, "fffdf7")
-	local ic = box(node, -4, 26, 1, 1, "00000000")
-	gui.set_scale(ic, vmath.vector3(0.78, 0.78, 1))
+	-- the card: an invisible hit box with a soft shadow, a rounded face, the sticker and the name
+	local node = box(self.layer, x, SPAWN_Y, CARD_W, CARD_H, "00000000")
+	soft_shadow(node, 0, -8, CARD_W - 6, CARD_H - 6, 0.38)
+	rbox(node, 0, 0, CARD_W, CARD_H, "dfe6ec", 22)
+	rbox(node, 0, 2, CARD_W - 6, CARD_H - 8, "ffffff", 20)
+	local ic = box(node, 0, 22, 1, 1, "00000000")
+	gui.set_scale(ic, vmath.vector3(0.92, 0.92, 1))
 	icons.draw(ic, it.icon)
-	text(node, -4, -32, name_of(self, it), 0.36, "263238", CARD_W - 12)
+	local pill = rbox(node, 0, -36, CARD_W - 16, 40, "eef3f6", 14)
+	text(pill, 0, 0, name_of(self, it), 0.32, "1d2a33", CARD_W - 24)
 	gui.set_scale(node, vmath.vector3(0.3, 0.3, 1))
 	gui.animate(node, "scale", vmath.vector3(1, 1, 1), gui.EASING_OUTBACK, 0.25)
 	self.items[#self.items + 1] = { node = node, it = it, x = x, y = SPAWN_Y, state = "fall", vx = 0, vy = 0 }
@@ -525,9 +635,15 @@ end
 
 local function highlight(self, idx)
 	if self.hl == idx then return end
-	if self.hl then gui.set_scale(self.bins[self.hl], vmath.vector3(1, 1, 1)) end
+	if self.hl then
+		gui.set_scale(self.bins[self.hl], vmath.vector3(1, 1, 1))
+		if self.glows then gui.animate(self.glows[self.hl], "color.w", 0, gui.EASING_OUTQUAD, 0.15) end
+	end
 	self.hl = idx
-	if idx then gui.set_scale(self.bins[idx], vmath.vector3(1.08, 1.08, 1)) end
+	if idx then
+		gui.set_scale(self.bins[idx], vmath.vector3(1.08, 1.08, 1))
+		if self.glows then gui.animate(self.glows[idx], "color.w", 0.9, gui.EASING_OUTQUAD, 0.12) end
+	end
 end
 
 -- tutorial: instruction panel and an animated "ghost hand" that shows the move
@@ -537,20 +653,20 @@ local function tut_step_ui(self)
 	local ui = box(self.root, 0, 0, 0, 0, "00000000")
 	self.tut_ui = ui
 	local b = data.BINS[ORDER[step.bin]]
-	box(ui, W / 2 + 5, 975, 660, 200, "00000025")
-	box(ui, W / 2, 980, 660, 200, "fffdf7")
-	box(ui, W / 2 - 322, 980, 16, 200, step.id == "receipt" and "c62e2e" or b.color)
-	text(ui, 60, 1048, T(self, step.key .. "_t"), 0.6, step.id == "receipt" and "c62e2e" or "1d2a33", nil, gui.PIVOT_W)
+	panel(ui, W / 2, 980, 660, 200, "fffcf5", 26)
+	rbox(ui, W / 2 - 318, 980, 18, 170, step.id == "receipt" and "c62e2e" or b.color, 8)
+	title_text(ui, 60, 1048, T(self, step.key .. "_t"), 0.54, step.id == "receipt" and "c62e2e" or "1d2a33", nil, 600, gui.PIVOT_W)
 	text(ui, 60, 1012, T(self, step.key), TS(self, 0.44), "1d2a33", 600, gui.PIVOT_NW)
 	text(ui, 60, 905, string.format(T(self, "tut_key"), step.bin), 0.36, "5d6d77", nil, gui.PIVOT_W)
 	-- ghost hand: a fingertip that travels from the item to the right bin, again and again
 	local from = vmath.vector3(W / 2 + 20, TUT_Y - 20, 0)
 	local to = vmath.vector3(bin_x(step.bin) + 20, RESOLVE_Y + 10, 0)
 	local hand = box(ui, from.x, from.y, 1, 1, "00000000")
-	circle(hand, 3, -4, 62, "00000030")
-	circle(hand, 0, 0, 62, "37474f")
-	circle(hand, 0, 0, 50, "ffffff")
-	circle(hand, 0, 0, 20, "b0bec5")
+	local ring = sprite(hand, 0, 0, 70, 70, "ui", "ring", "ffffffcc")
+	gui.animate(ring, "scale", vmath.vector3(1.3, 1.3, 1), gui.EASING_OUTQUAD, 0.7, 0, nil, gui.PLAYBACK_LOOP_FORWARD)
+	gui.animate(ring, "color.w", 0, gui.EASING_OUTQUAD, 0.7, 0, nil, gui.PLAYBACK_LOOP_FORWARD)
+	-- the fingertip of the hand picture sits on the path
+	sprite(hand, 11, -47, 80, 100, "ui", "hand")
 	if step.flick then
 		gui.animate(hand, "position", to, gui.EASING_INQUAD, 0.45, 0.6, nil, gui.PLAYBACK_LOOP_FORWARD)
 	else
@@ -559,7 +675,8 @@ local function tut_step_ui(self)
 	-- arrow line under the hand's path
 	local dx, dy = to.x - from.x, to.y - from.y
 	local len = math.sqrt(dx * dx + dy * dy)
-	local line = box(ui, (from.x + to.x) / 2, (from.y + to.y) / 2, len, 6, "37474f40")
+	local line = rbox(ui, (from.x + to.x) / 2, (from.y + to.y) / 2, len, 14, "ffffff", 8)
+	gui.set_color(line, vmath.vector4(1, 1, 1, 0.75))
 	gui.set_euler(line, vmath.vector3(0, 0, math.deg(math.atan2(dy, dx))))
 	gui.move_below(line, hand)
 	self.highlight_bin = step.bin
@@ -580,17 +697,19 @@ end
 local function show_reason(self, it, chosen)
 	self.paused = true
 	self.pause_until = self.clock + 0.7
-	local o = box(self.root, W / 2, H / 2, W, H, "0b1a12b0")
+	local o = box(self.root, W / 2, H / 2, W, H, "0b1a12b8")
 	self.overlay_kind = "reason"
 	self.overlay = o
 	local cx, cy = 0, 40
-	box(o, cx + 6, cy - 8, 640, 640, "00000040")
-	box(o, cx, cy, 640, 640, "fffdf7")
+	soft_shadow(o, cx, cy - 10, 640, 640, 0.6)
+	rbox(o, cx, cy, 640, 640, "fffcf5", 32)
+	local top_band = rbox(o, cx, cy + 208, 616, 196, it.trap and "fde7e7" or "eef3f6", 26)
+	gui.set_color(top_band, it.trap and C("fde7e7") or C("eef3f6"))
 	local right = data.BINS[it.bin]
 	local top = cy + 280
 	if it.trap then
-		local badge = box(o, cx, top + 6, 260, 60, "c62e2e")
-		text(badge, 0, 2, T(self, "trap"), 0.7, "ffffff")
+		local badge = rbox(o, cx, top + 26, 260, 62, "c62e2e", 26)
+		title_text(badge, 0, 2, T(self, "trap"), 0.66, "ffffff", nil, 240)
 		gui.set_euler(badge, vmath.vector3(0, 0, -3))
 		gui.animate(badge, "scale", vmath.vector3(1.1, 1.1, 1), gui.EASING_OUTQUAD, 0.25, 0, nil, gui.PLAYBACK_ONCE_PINGPONG)
 	end
@@ -601,13 +720,15 @@ local function show_reason(self, it, chosen)
 
 	-- chosen vs right bin chips
 	text(o, cx - 150, cy + 22, T(self, "you_chose"), 0.4, "5d6d77")
-	local c1 = box(o, cx - 150, cy - 22, 250, 56, data.BINS[chosen].color)
+	local c1 = rbox(o, cx - 150, cy - 22, 250, 56, data.BINS[chosen].color, 14)
 	text(c1, 12, 0, bin_name(self, chosen), 0.42, data.BINS[chosen].text, 200)
 	symbol(c1, -105, 0, 26, chosen, data.BINS[chosen].text)
-	gui.set_euler(box(o, cx - 150, cy - 22, 230, 5, "e53935"), vmath.vector3(0, 0, 12))
+	local strike = rbox(o, cx - 150, cy - 22, 236, 8, "e53935", 8)
+	gui.set_color(strike, C("e53935cc"))
+	gui.set_euler(strike, vmath.vector3(0, 0, 8))
 
 	text(o, cx + 150, cy + 22, T(self, "goes_to"), 0.4, "5d6d77")
-	local c2 = box(o, cx + 150, cy - 22, 250, 56, right.color)
+	local c2 = rbox(o, cx + 150, cy - 22, 250, 56, right.color, 14)
 	text(c2, 12, 0, bin_name(self, it.bin), 0.42, right.text, 200)
 	symbol(c2, -105, 0, 26, it.bin, right.text)
 	gui.animate(c2, "scale", vmath.vector3(1.08, 1.08, 1), gui.EASING_INOUTQUAD, 0.5, 0.2, nil, gui.PLAYBACK_LOOP_PINGPONG)
@@ -686,9 +807,10 @@ local function resolve(self, idx, bin)
 		local bd = data.BINS[key]
 		fx.burst(self.fx_layer, bin_x(bin), BIN_Y + 80, { bd.color, bd.lid, "ffffff" }, 16, RM(self))
 		fx.wobble(self.bins[bin], RM(self))
+		fx.ring(self.fx_layer, bin_x(bin), BIN_Y + 60, bd.color, RM(self))
 		if it.trap then
 			self.traps_ok = self.traps_ok + 1
-			local t = text(self.fx_layer, W / 2, 640, T(self, "trap_ok"), 0.8, "c62e2e")
+			local t = title_text(self.fx_layer, W / 2, 640, T(self, "trap_ok"), 0.74, "c62e2e", "ffffff", 660)
 			fx.punch_text(t, RM(self), 0.4)
 			fx.burst(self.fx_layer, bin_x(bin), BIN_Y + 80, { "ffc107", "ffe082", "ffffff" }, 12, RM(self))
 			play_sound("trap")
@@ -697,7 +819,7 @@ local function resolve(self, idx, bin)
 		end
 		if self.streak % 5 == 0 and self.mode ~= "tutorial" then
 			-- combo milestone: the multiplier goes up
-			local t = text(self.fx_layer, W / 2, 760, string.format(T(self, "combo_up"), mult), 1.2, "f57c00")
+			local t = title_text(self.fx_layer, W / 2, 760, string.format(T(self, "combo_up"), mult), 1.1, "f07b1f", "ffffff", 660)
 			fx.punch_text(t, RM(self), 0.6)
 			fx.confetti(self.fx_layer, W, H, 40, RM(self))
 			play_sound("combo")
@@ -736,9 +858,16 @@ end
 
 function screens.play(self)
 	local r = self.root
-	background(self, r, "e8f5ec")
-	box(r, W / 2, 12, W, 24, "b9cdbf")
-	self.bins = {}
+	local scene = play_scene(self)
+	background(self, r, nil, scene, scene ~= "boss" and 0.22 or nil)
+	-- the bins stand on a soft shadow; a glow behind each bin lights up while an item hovers over it
+	self.bins, self.glows = {}, {}
+	for i, key in ipairs(ORDER) do
+		local g = sprite(r, bin_x(i), BIN_Y + 20, 220, 260, "ui", "glow", data.BINS[key].color)
+		gui.set_color(g, vmath.vector4(gui.get_color(g).x, gui.get_color(g).y, gui.get_color(g).z, 0))
+		self.glows[i] = g
+		local sh = sprite(r, bin_x(i), 14, 116, 26, "ui", "circle", "00000040")
+	end
 	for i, key in ipairs(ORDER) do
 		local b = draw_bin(r, bin_x(i), BIN_Y, key, 1, i)
 		set_bin_label(self, b, key)
@@ -747,10 +876,11 @@ function screens.play(self)
 	self.layer = box(r, 0, 0, 0, 0, "ffffff")
 
 	-- HUD
-	box(r, W / 2, 1222, W, 116, "ffffffdd")
-	box(r, W / 2, 1163, W, 3, "cfe3d5")
-	text(r, 28, 1252, T(self, "score"), 0.38, "5d6d77", nil, gui.PIVOT_W)
-	local score = text(r, 28, 1206, "0", 1.0, "1d2a33", nil, gui.PIVOT_W)
+	soft_shadow(r, W / 2, 1222, W - 20, 104, 0.3)
+	local bar = rbox(r, W / 2, 1226, W - 20, 104, "ffffff", 26)
+	gui.set_color(bar, vmath.vector4(1, 1, 1, 0.94))
+	text(r, 34, 1254, T(self, "score"), 0.36, "5d6d77", nil, gui.PIVOT_W)
+	local score = title_text(r, 32, 1210, "0", 0.9, "1d2a33", nil, nil, gui.PIVOT_W)
 	local hearts = {}
 	for i = 1, 3 do hearts[i] = heart(r, 590 + (i - 1) * 46, 1236, "e53935") end
 	if self.mode == "tutorial" then
@@ -762,7 +892,7 @@ function screens.play(self)
 			show(self, "menu")
 		end, 0.4)
 	end
-	local combo = text(r, W / 2, 1189, "", 0.4, "2e5a3c")
+	local combo = text(r, W / 2, 1192, "", 0.4, "1f7a43")
 	local progress
 	if self.total then
 		progress = text(r, 640, 1192, "", 0.4, "1f5fbf")
@@ -775,18 +905,29 @@ function screens.play(self)
 	-- start banner: level name (or the boss warning) and the controls
 	local title = self.mode == "level" and level_name(self, data.LEVELS[self.level]) or nil
 	if self.mode == "level" and data.LEVELS[self.level].boss then
-		local band = box(r, W / 2, 760, W, 120, "c62e2ee0")
-		text(band, 0, 18, T(self, "boss"), 0.9, "ffffff")
+		local band = rbox(r, W / 2, 760, W - 30, 140, "c62e2e", 32)
+		title_text(band, 0, 22, T(self, "boss"), 0.86, "ffffff", "7f1d1d", 640)
 		text(band, 0, -32, T(self, "boss_info"), 0.36, "ffffff", 660)
 		gui.animate(band, "scale.y", 0, gui.EASING_INBACK, 0.35, 2.6, function(_, n) gui.delete_node(n) end)
 	elseif title then
-		local t1 = text(r, W / 2, 780, title, 1.0, "2e5a3c")
-		gui.animate(t1, "color", C("2e5a3c00"), gui.EASING_INQUAD, 0.8, 2.2, function(_, n) gui.delete_node(n) end)
+		local t1 = title_text(r, W / 2, 780, title, 0.95, "1f7a43", "ffffff", 660)
+		if not RM(self) then
+			gui.set_scale(t1, gui.get_scale(t1) * 0.3)
+			gui.animate(t1, "scale", gui.get_scale(t1) / 0.3, gui.EASING_OUTBACK, 0.4)
+		end
+		gui.animate(t1, "color.w", 0, gui.EASING_INQUAD, 0.8, 2.2, function(_, n) gui.delete_node(n) end)
+		gui.animate(t1, "outline.w", 0, gui.EASING_INQUAD, 0.8, 2.2)
 	end
 	if self.mode ~= "tutorial" then
 		local boss = self.mode == "level" and data.LEVELS[self.level].boss
-		local hint = text(r, W / 2, boss and 600 or 680, T(self, "how"), 0.5, "2e5a3c", 560)
-		gui.animate(hint, "color", C("2e5a3c00"), gui.EASING_INQUAD, 1.0, 3.0, function(_, n) gui.delete_node(n) end)
+		local hp = rbox(r, W / 2, boss and 600 or 680, 600, 110, "ffffff", 26)
+		gui.set_color(hp, vmath.vector4(1, 1, 1, 0.9))
+		text(hp, 0, 0, T(self, "how"), 0.5, "1f4d30", 560)
+		if RM(self) then
+			gui.animate(hp, "color.w", 0.9, gui.EASING_LINEAR, 0.01, 3.0, function(_, n) gui.delete_node(n) end)
+		else
+			gui.animate(hp, "position.x", -W, gui.EASING_INBACK, 0.4, 3.0, function(_, n) gui.delete_node(n) end)
+		end
 	end
 end
 
@@ -795,23 +936,24 @@ function screens.ready(self)
 	local r = self.root
 	self.save.tutorial_done = true
 	store.save(self.save)
-	background(self, r)
-	text(r, W / 2, 1150, T(self, "ready"), 1.3, "1e8a46")
+	background(self, r, nil, "menu", 0.55)
+	heading(r, 1150, T(self, "ready"), "22a356", 1.3)
 	text(r, W / 2, 1050, T(self, "ready_goal"), 0.52, "1d2a33", 620)
 	local rows = {
-		{ draw = function(p) local h = heart(p, 0, 0, "e53935") end, key = "ready_hearts" },
+		{ draw = function(p) local h = heart(p, 0, 0, "e53935"); gui.set_scale(h.root, vmath.vector3(1.3, 1.3, 1)) end, key = "ready_hearts" },
 		{ draw = function(p) star(p, 0, 0, 70, "ffc107") end, key = "ready_stars" },
 		{ draw = function(p) local ic = box(p, 0, 0, 1, 1, "00000000"); gui.set_scale(ic, vmath.vector3(0.8, 0.8, 1)); icons.draw(ic, "receipt") end, key = "ready_traps" },
 		{ draw = function(p) local ic = box(p, 0, 0, 1, 1, "00000000"); gui.set_scale(ic, vmath.vector3(0.8, 0.8, 1)); icons.draw(ic, "notebook") end, key = "ready_learn" },
 	}
 	for i, row in ipairs(rows) do
 		local y = 900 - (i - 1) * 130
-		box(r, W / 2, y, 640, 112, "ffffffcc")
+		panel(r, W / 2, y, 640, 112, "fffcf5", 24, 4)
+		circle(r, 100, y, 86, "eef3f6")
 		local holder = box(r, 100, y, 1, 1, "00000000")
 		row.draw(holder)
 		text(r, 160, y, T(self, row.key), TS(self, 0.42), "1d2a33", 520, gui.PIVOT_W)
 	end
-	button(self, r, W / 2, 250, 500, 100, T(self, "to_levels"), "1e8a46", "ffffff", function()
+	button(self, r, W / 2, 250, 500, 100, T(self, "to_levels"), "22a356", "ffffff", function()
 		show(self, "levels")
 	end, 0.7)
 	button(self, r, W / 2, 130, 300, 70, T(self, "tut_again"), "1d2a33", "ffffff", function()
@@ -924,15 +1066,15 @@ local function mastery_row(self, r, y)
 		local b = data.BINS[key]
 		local x = 70 + (i - 1) * 116
 		local m = mastery(self, key)
-		box(r, x, y, 106, 92, "ffffffcc")
-		local tile = box(r, x, y + 22, 96, 34, b.color)
-		text(tile, 0, 0, bin_short(self, key), 0.24, b.text)
-		box(r, x, y - 12, 86, 12, "e0e6e2")
+		panel(r, x, y, 106, 96, "fffcf5", 18, 3)
+		local tile = rbox(r, x, y + 22, 94, 36, b.color, 14)
+		text(tile, 0, 0, bin_short(self, key), 0.24, b.text, 90)
+		rbox(r, x, y - 12, 86, 14, "e0e6e2", 8)
 		if m then
-			local bw = math.max(2, 86 * m / 100)
-			box(r, x - 43 + bw / 2, y - 12, bw, 12, m >= 80 and "1e8a46" or (m >= 50 and "f2a900" or "e53935"))
+			local bw = math.max(16, 86 * m / 100)
+			rbox(r, x - 43 + bw / 2, y - 12, bw, 14, m >= 80 and "22a356" or (m >= 50 and "f2a900" or "e53935"), 8)
 		end
-		text(r, x, y - 34, m and (m .. "%") or "-", 0.34, "1d2a33")
+		title_text(r, x, y - 34, m and (m .. "%") or "-", 0.36, "1d2a33")
 	end
 end
 
@@ -1009,14 +1151,14 @@ function screens.quiz(self)
 	local r = self.root
 	local q = self.quiz
 	local it = q.list[q.k]
-	background(self, r)
-	text(r, W / 2, 1215, T(self, "quiz"), 0.9, "f57c00")
+	background(self, r, nil, "paper")
+	heading(r, 1215, T(self, "quiz"), "f07b1f", 0.9)
 	for k = 1, #q.list do
-		local col = k < q.k and "f57c00" or (k == q.k and "1d2a33" or "c9d1cc")
-		circle(r, W / 2 + (k - (#q.list + 1) / 2) * 40, 1150, k == q.k and 24 or 18, col)
+		local col = k < q.k and "f07b1f" or (k == q.k and "1d2a33" or "c9d1cc")
+		circle(r, W / 2 + (k - (#q.list + 1) / 2) * 40, 1150, k == q.k and 26 or 18, col)
 	end
-	box(r, W / 2 + 6, 935, 420, 290, "00000025")
-	box(r, W / 2, 940, 420, 290, "fffdf7")
+	panel(r, W / 2, 940, 440, 290, "fffcf5", 30)
+	circle(r, W / 2, 985, 170, "eef3f6")
 	local ic = box(r, W / 2, 985, 1, 1, "00000000")
 	gui.set_scale(ic, vmath.vector3(1.7, 1.7, 1))
 	icons.draw(ic, it.icon)
@@ -1028,28 +1170,31 @@ function screens.quiz(self)
 		local x = 130 + ((i - 1) % 3) * 230
 		local y = 600 - math.floor((i - 1) / 3) * 180
 		local dim = q.answer and key ~= it.bin and i ~= q.answer
-		local btn = button(self, r, x, y, 214, 160, "", dim and "b0bec5" or b.color, b.text, function()
+		local btn = button(self, r, x, y, 214, 160, "", dim and "b6c2ca" or b.color, b.text, function()
 			quiz_answer(self, i)
 		end)
+		circle(btn, 0, 22, 78, "ffffffe6")
 		local bi = box(btn, 0, 22, 1, 1, "00000000")
-		gui.set_scale(bi, vmath.vector3(0.8, 0.8, 1))
+		gui.set_scale(bi, vmath.vector3(0.72, 0.72, 1))
 		icons.draw(bi, b.icon)
 		text(btn, 0, -38, bin_name(self, key), 0.32, b.text, 200)
-		text(btn, -88, 62, tostring(i), 0.32, b.text)
+		title_text(btn, -84, 58, tostring(i), 0.4, b.text)
 		symbol(btn, 84, 60, 24, key, b.text)
 		if q.answer and key == it.bin then
-			box(btn, 0, -82, 214, 8, "ffffff")
+			local okc = circle(btn, 84, -58, 44, "22a356")
+			sprite(okc, 0, 0, 30, 30, "ui", "star", "ffffff")
 		end
 		if q.answer == i and key ~= it.bin then
-			gui.set_euler(box(btn, 0, 0, 200, 8, "e53935"), vmath.vector3(0, 0, 30))
+			gui.set_euler(rbox(btn, 0, 0, 210, 12, "e53935", 8), vmath.vector3(0, 0, 30))
 		end
 	end
 
 	if q.answer then
 		local ok = ORDER[q.answer] == it.bin
-		local panel = box(r, W / 2, 175, W, 330, ok and "e8f5e9" or "ffebee")
-		box(panel, 0, 165, W, 6, ok and "1e8a46" or "e53935")
-		text(panel, 0, 120, ok and T(self, "quiz_ok") or T(self, "quiz_bad"), 0.7, ok and "1e8a46" or "c62e2e")
+		soft_shadow(r, W / 2, 180, W - 30, 330, 0.4)
+		local panel = rbox(r, W / 2, 180, W - 30, 330, ok and "e6f6ea" or "fdecec", 32)
+		rbox(panel, 0, 150, W - 60, 10, ok and "22a356" or "e53935", 8)
+		title_text(panel, 0, 112, ok and T(self, "quiz_ok") or T(self, "quiz_bad"), 0.66, ok and "1f7a43" or "c62e2e", nil, 640)
 		text(panel, 0, 50, it.why[self.save.lang], TS(self, 0.44), "1d2a33", 640)
 		button(self, panel, 0, -90, 360, 84, q.k < #q.list and T(self, "next") or T(self, "quiz_end"), "1d2a33", "ffffff", function()
 			quiz_next(self)
@@ -1065,29 +1210,30 @@ end
 function screens.quizdone(self)
 	local r = self.root
 	local q = self.quiz
-	background(self, r)
-	text(r, W / 2, 1200, T(self, "quiz"), 0.9, "f57c00")
-	text(r, W / 2, 1080, q.right .. " / " .. #q.list, 2.0, q.right == #q.list and "1e8a46" or "1d2a33")
+	background(self, r, nil, "paper")
+	heading(r, 1200, T(self, "quiz"), "f07b1f", 0.9)
+	title_text(r, W / 2, 1080, q.right .. " / " .. #q.list, 1.8, q.right == #q.list and "22a356" or "1d2a33", "ffffff")
 	local msg = q.right == #q.list and "quiz_perfect" or (q.right >= 3 and "quiz_good" or "quiz_try")
 	text(r, W / 2, 970, T(self, msg), 0.5, "1d2a33", 620)
 	if #q.fixed > 0 then
 		text(r, 40, 900, T(self, "quiz_fixed"), 0.46, "1e8a46", nil, gui.PIVOT_W)
 		for k, it in ipairs(q.fixed) do
 			local y = 840 - (k - 1) * 70
-			box(r, W / 2, y, 640, 62, "ffffffcc")
+			panel(r, W / 2, y, 640, 62, "fffcf5", 20, 3)
 			local ic = box(r, 70, y, 1, 1, "00000000")
-			gui.set_scale(ic, vmath.vector3(0.5, 0.5, 1))
+			gui.set_scale(ic, vmath.vector3(0.62, 0.62, 1))
 			icons.draw(ic, it.icon)
 			text(r, 115, y, name_of(self, it), 0.42, "1d2a33", nil, gui.PIVOT_W)
 			local b = data.BINS[it.bin]
-			local chip = box(r, 590, y, 180, 36, b.color)
-			text(chip, 0, 0, "> " .. bin_short(self, it.bin), 0.28, b.text)
+			local chip = rbox(r, 590, y, 180, 36, b.color, 14)
+			symbol(chip, -70, 0, 18, it.bin, b.text)
+			text(chip, 12, 0, bin_short(self, it.bin), 0.28, b.text, 140)
 		end
 	end
 	text(r, 40, 440, T(self, "mastery"), 0.42, "1d2a33", nil, gui.PIVOT_W)
 	mastery_row(self, r, 374)
 	if q.right == #q.list then fx.confetti(box(r, 0, 0, 0, 0, "00000000"), W, H, 60, RM(self)) end
-	button(self, r, W / 2, 200, 460, 88, T(self, "quiz_again"), "f57c00", "ffffff", function()
+	button(self, r, W / 2, 200, 460, 88, T(self, "quiz_again"), "f07b1f", "ffffff", function()
 		start_quiz(self)
 	end, 0.6)
 	button(self, r, W / 2, 90, 460, 76, T(self, "menu"), "1d2a33", "ffffff", function()
@@ -1102,19 +1248,19 @@ end
 function screens.over(self)
 	local r = self.root
 	local res = self.result
-	background(self, r)
+	background(self, r, nil, res.mode == "level" and (data.LEVELS[res.level].boss and "boss" or data.LEVELS[res.level].room) or "paper", res.mode == "level" and 0.72 or nil)
 	local title = res.mode == "daily" and T(self, "daily_done") or T(self, "over")
 	if res.mode == "level" then
 		title = res.stars > 0 and T(self, "level_done") or T(self, "level_failed")
 		if res.stars > 0 and data.LEVELS[res.level].boss then title = T(self, "hero_done") end
 	end
-	text(r, W / 2, 1215, title, 0.85, "1d2a33")
+	heading(r, 1215, title, "1d2a33", 0.85)
 	if res.mode == "level" then
 		-- stars pop in one by one
 		for k = 1, 3 do
 			local sx = W / 2 + (k - 2) * 110
-			star(r, sx + 3, 1110 - 4, 96, "00000030")
-			star(r, sx, 1110, 96, "cfd8dc")
+			star(r, sx + 3, 1110 - 6, 96, "00000030")
+			star(r, sx, 1110, 96, "d5dde2")
 			if k <= res.stars then
 				local st = star(r, sx, 1110, 96, "ffc107")
 				gui.set_scale(st, vmath.vector3(0.01, 0.01, 1))
@@ -1134,9 +1280,9 @@ function screens.over(self)
 			end)
 			self.confetti_after = true
 		end
-		text(r, W / 2, 1018, T(self, "score") .. ": " .. res.score, 0.56, "1e8a46")
+		title_text(r, W / 2, 1018, T(self, "score") .. ": " .. res.score, 0.56, "1f7a43", "ffffff")
 	else
-		text(r, W / 2, 1100, tostring(res.score), 1.9, "1e8a46")
+		title_text(r, W / 2, 1100, tostring(res.score), 1.7, "22a356", "ffffff")
 	end
 	if res.new_best and res.mode ~= "level" then
 		local nb = text(r, W / 2, 1020, T(self, "new_best"), 0.6, "c62e2e")
@@ -1156,19 +1302,21 @@ function screens.over(self)
 	text(r, 40, y, T(self, "learned"), 0.5, "1d2a33", nil, gui.PIVOT_W)
 	y = y - 30
 	if #list == 0 then
-		box(r, W / 2, y - 50, 640, 90, "ffffffcc")
+		panel(r, W / 2, y - 50, 640, 90, "fffcf5", 24, 4)
 		text(r, W / 2, y - 50, T(self, "perfect"), 0.5, "1e8a46", 600)
 		y = y - 110
 	else
 		for _, it in ipairs(list) do
 			local b = data.BINS[it.bin]
-			box(r, W / 2, y - 50, 660, 100, "ffffffcc")
+			panel(r, W / 2, y - 50, 660, 100, "fffcf5", 24, 4)
+			circle(r, 70, y - 50, 82, "eef3f6")
 			local ic = box(r, 70, y - 50, 1, 1, "00000000")
-			gui.set_scale(ic, vmath.vector3(0.66, 0.66, 1))
+			gui.set_scale(ic, vmath.vector3(0.8, 0.8, 1))
 			icons.draw(ic, it.icon)
 			text(r, 125, y - 22, name_of(self, it), 0.42, "1d2a33", nil, gui.PIVOT_W)
-			local chip = box(r, 590, y - 22, 180, 32, b.color)
-			text(chip, 0, 0, "> " .. bin_short(self, it.bin), 0.28, b.text)
+			local chip = rbox(r, 590, y - 22, 180, 34, b.color, 14)
+			symbol(chip, -70, 0, 18, it.bin, b.text)
+			text(chip, 12, 0, bin_short(self, it.bin), 0.28, b.text, 140)
 			text(r, 125, y - 64, it.why[self.save.lang], TS(self, 0.33), "3b4a54", 570, gui.PIVOT_W)
 			y = y - 108
 		end
@@ -1181,7 +1329,7 @@ function screens.over(self)
 
 	-- quiz drawn from the mistakes
 	if #list > 0 or has_mistakes(self) then
-		button(self, r, W / 2, math.max(300, y - 50), 560, 70, T(self, "quiz_btn"), "f57c00", "ffffff", function()
+		button(self, r, W / 2, math.max(300, y - 50), 560, 70, T(self, "quiz_btn"), "f07b1f", "ffffff", function()
 			start_quiz(self)
 		end, 0.46)
 	end
@@ -1191,15 +1339,15 @@ function screens.over(self)
 	end
 	local next_lv = res.mode == "level" and res.stars > 0 and data.LEVELS[res.level + 1]
 	if next_lv then
-		button(self, r, W / 2 - 118, 180, 224, 88, T(self, "again"), "2e7d5b", "ffffff", function()
+		button(self, r, W / 2 - 118, 180, 224, 88, T(self, "again"), "2f9e6e", "ffffff", function()
 			start_game(self, res.mode, res.level)
 		end, 0.5)
-		button(self, r, W / 2 + 118, 180, 224, 88, T(self, "next"), "1e8a46", "ffffff", function()
+		button(self, r, W / 2 + 118, 180, 224, 88, T(self, "next"), "22a356", "ffffff", function()
 			self.level = res.level + 1
 			show(self, "intro")
 		end, 0.6)
 	else
-		button(self, r, W / 2, 180, 460, 88, T(self, "again"), "1e8a46", "ffffff", function()
+		button(self, r, W / 2, 180, 460, 88, T(self, "again"), "22a356", "ffffff", function()
 			start_game(self, res.mode, res.level)
 		end, 0.7)
 	end
@@ -1220,11 +1368,11 @@ function screens.guide(self)
 	local r = self.root
 	local key = ORDER[self.guide_page]
 	local b = data.BINS[key]
-	background(self, r)
-	box(r, W / 2, 1150, W, 260, b.color)
-	circle(r, 105, 1150, 180, "ffffff33")
-	draw_bin(r, 105, 1150, key, 0.72)
-	text(r, 215, 1190, bin_name(self, key), 0.85, b.text, 470, gui.PIVOT_W)
+	background(self, r, nil, "paper")
+	local band = panel(r, W / 2, 1150, 690, 250, b.color, 32)
+	sprite(r, 112, 1150, 220, 220, "ui", "glow", "ffffff80")
+	draw_bin(r, 112, 1150, key, 0.8)
+	title_text(r, 215, 1192, bin_name(self, key), 0.74, b.text, nil, 470, gui.PIVOT_W)
 	text(r, 215, 1120, self.save.lang == "pl" and b.hint_pl or b.hint_en, 0.46, b.text, 470, gui.PIVOT_W)
 	text(r, 690, 1250, T(self, "page") .. " " .. self.guide_page .. "/" .. #ORDER, 0.38, b.text, nil, gui.PIVOT_E)
 	local m = mastery(self, key)
@@ -1247,12 +1395,12 @@ function screens.guide(self)
 		y = y - 52
 		for _, it in ipairs(traps) do
 			local tb = data.BINS[it.bin]
-			box(r, W / 2, y, 660, 52, "ffffffd0")
+			panel(r, W / 2, y, 660, 54, "fffcf5", 18, 3)
 			local ic = box(r, 60, y, 1, 1, "00000000")
-			gui.set_scale(ic, vmath.vector3(0.5, 0.5, 1))
+			gui.set_scale(ic, vmath.vector3(0.62, 0.62, 1))
 			icons.draw(ic, it.icon)
 			text(r, 100, y, name_of(self, it), 0.42, "1d2a33", nil, gui.PIVOT_W)
-			local chip = box(r, 580, y, 200, 40, tb.color)
+			local chip = rbox(r, 580, y, 200, 40, tb.color, 14)
 			text(chip, 0, 0, "> " .. bin_name(self, it.bin), 0.3, tb.text, 190)
 			y = y - 60
 		end
@@ -1268,7 +1416,7 @@ function screens.guide(self)
 		play_sound("click")
 		show(self, "guide")
 	end, 0.9)
-	button(self, r, W / 2, 110, 220, 80, T(self, "back"), "1e8a46", "ffffff", function()
+	button(self, r, W / 2, 110, 220, 80, T(self, "back"), "22a356", "ffffff", function()
 		show(self, "menu")
 	end)
 end
@@ -1281,12 +1429,11 @@ function screens.why(self)
 	local r = self.root
 	local f = facts.FACTS[self.fact]
 	local n = #facts.FACTS
-	background(self, r)
-	text(r, W / 2, 1210, T(self, "why"), 0.85, "00695c")
-	text(r, W / 2, 1150, T(self, "why_sub"), 0.4, "3b4a54", 640)
-	box(r, W / 2 + 6, 744, 640, 700, "00000025")
-	local card = box(r, W / 2, 750, 640, 700, "fffdf7")
-	box(card, 0, 340, 640, 20, "00897b")
+	background(self, r, nil, "paper")
+	heading(r, 1210, T(self, "why"), "0f7f71", 0.85)
+	text(r, W / 2, 1150, T(self, "why_sub"), 0.4, "33434d", 640)
+	local card = panel(r, W / 2, 750, 640, 700, "fffcf5", 32)
+	rbox(card, 0, 330, 600, 14, "14a08f", 8)
 	text(card, 280, 300, self.fact .. " / " .. n, 0.4, "5d6d77", nil, gui.PIVOT_E)
 	-- headline visual: bins, an item drawing and/or a big number
 	if f.bins then
@@ -1300,16 +1447,16 @@ function screens.why(self)
 		icons.draw(ic, f.icon)
 	end
 	if f.big ~= "" and not f.bins then
-		text(card, f.icon and 70 or 0, 170, f.big, f.icon and 1.4 or 2.2, "00897b")
+		title_text(card, f.icon and 70 or 0, 170, f.big, f.icon and 1.25 or 2.0, "14a08f", "ffffff", 380)
 	elseif f.bins then
-		text(card, 0, 300, f.big, 0.8, "00897b")
+		title_text(card, 0, 296, f.big, 0.72, "14a08f")
 	end
 	text(card, 0, -10, f[self.save.lang], TS(self, 0.5), "1d2a33", 590, gui.PIVOT_N)
 	box(card, 0, -270, 580, 2, "d8d2c4")
 	text(card, 0, -300, T(self, "source") .. ": " .. f.src, 0.32, "5d6d77", 580)
 	-- page dots
 	for k = 1, n do
-		circle(r, W / 2 + (k - (n + 1) / 2) * 34, 360, k == self.fact and 20 or 14, k == self.fact and "00897b" or "c9d1cc")
+		circle(r, W / 2 + (k - (n + 1) / 2) * 34, 360, k == self.fact and 22 or 14, k == self.fact and "14a08f" or "c9d1cc")
 	end
 	text(r, W / 2, 300, T(self, "why_local"), 0.36, "5d6d77", 640)
 	button(self, r, 110, 150, 160, 80, "<", "1d2a33", "ffffff", function()
@@ -1320,7 +1467,7 @@ function screens.why(self)
 		self.fact = self.fact % n + 1
 		show(self, "why")
 	end, 0.9)
-	button(self, r, W / 2, 150, 220, 80, T(self, "back"), "00897b", "ffffff", function()
+	button(self, r, W / 2, 150, 220, 80, T(self, "back"), "14a08f", "ffffff", function()
 		show(self, "menu")
 	end)
 end
@@ -1417,8 +1564,8 @@ end
 function screens.teacher(self)
 	local r = self.root
 	local s = self.save
-	background(self, r, "ede7f6")
-	text(r, W / 2, 1210, T(self, "teacher"), 0.9, "4527a0")
+	background(self, r, "efe9fb", "paper", 0.7)
+	heading(r, 1210, T(self, "teacher"), "4f2fb0", 0.9)
 	local code = s.class_code
 	local c = code ~= "" and s.class_stats[code] or nil
 	if not c then
@@ -1435,8 +1582,8 @@ function screens.teacher(self)
 			{ (pct(c.correct, c.done) or 0) .. "%", T(self, "accuracy") } }
 		for i, t in ipairs(tiles) do
 			local x = W / 2 + (i - 2) * 220
-			box(r, x, 1050, 200, 120, "ffffff")
-			text(r, x, 1070, t[1], 0.95, "4527a0")
+			panel(r, x, 1050, 200, 120, "ffffff", 24, 4)
+			title_text(r, x, 1070, t[1], 0.85, "4f2fb0")
 			text(r, x, 1015, t[2], 0.34, "5d6d77")
 		end
 		text(r, 40, 950, T(self, "t_top") .. ":", 0.46, "1d2a33", nil, gui.PIVOT_W)
@@ -1444,15 +1591,16 @@ function screens.teacher(self)
 		if #top == 0 then text(r, W / 2, 890, T(self, "t_nomistakes"), 0.42, "1e8a46", 620) end
 		for i, m in ipairs(top) do
 			local y = 900 - (i - 1) * 68
-			box(r, W / 2, y, 660, 62, "ffffffdd")
+			panel(r, W / 2, y, 660, 60, "ffffff", 20, 3)
 			text(r, 50, y, i .. ".", 0.4, "5d6d77", nil, gui.PIVOT_W)
 			local ic = box(r, 105, y, 1, 1, "00000000")
-			gui.set_scale(ic, vmath.vector3(0.5, 0.5, 1))
+			gui.set_scale(ic, vmath.vector3(0.62, 0.62, 1))
 			icons.draw(ic, m.it.icon)
 			text(r, 150, y, name_of(self, m.it) .. "  (" .. m.n .. "x)", 0.38, "1d2a33", nil, gui.PIVOT_W)
 			local b = data.BINS[m.it.bin]
-			local chip = box(r, 590, y, 170, 34, b.color)
-			text(chip, 0, 0, "> " .. bin_short(self, m.it.bin), 0.26, b.text)
+			local chip = rbox(r, 590, y, 170, 34, b.color, 14)
+			symbol(chip, -66, 0, 18, m.it.bin, b.text)
+			text(chip, 10, 0, bin_short(self, m.it.bin), 0.26, b.text, 130)
 		end
 		-- class mastery per bin
 		text(r, 40, 540, T(self, "t_mastery") .. ":", 0.42, "1d2a33", nil, gui.PIVOT_W)
@@ -1461,19 +1609,19 @@ function screens.teacher(self)
 			local x = 70 + (i - 1) * 116
 			local st = c.bins[key]
 			local p = st and pct(st.ok, st.seen)
-			local tile = box(r, x, 490, 100, 40, b.color)
-			text(tile, 0, 0, bin_short(self, key), 0.24, b.text)
-			text(r, x, 448, p and (p .. "%") or "-", 0.38, "1d2a33")
+			local tile = rbox(r, x, 490, 100, 40, b.color, 14)
+			text(tile, 0, 0, bin_short(self, key), 0.24, b.text, 94)
+			title_text(r, x, 448, p and (p .. "%") or "-", 0.4, "1d2a33")
 		end
 		text(r, W / 2, 392, T(self, "t_plan"), 0.32, "3b4a54", 660)
 		local exported = self.exported
-		button(self, r, W / 2 - 220, 290, 200, 76, T(self, "t_copy"), "5e35b1", "ffffff", function()
+		button(self, r, W / 2 - 220, 290, 200, 76, T(self, "t_copy"), "6c4bd1", "ffffff", function()
 			export(self, "copy", code); self.exported = "copy"; show(self, "teacher")
 		end, 0.4)
-		button(self, r, W / 2, 290, 200, 76, T(self, "t_print"), "5e35b1", "ffffff", function()
+		button(self, r, W / 2, 290, 200, 76, T(self, "t_print"), "6c4bd1", "ffffff", function()
 			export(self, "print", code); self.exported = "print"; show(self, "teacher")
 		end, 0.4)
-		button(self, r, W / 2 + 220, 290, 200, 76, T(self, "t_txt"), "5e35b1", "ffffff", function()
+		button(self, r, W / 2 + 220, 290, 200, 76, T(self, "t_txt"), "6c4bd1", "ffffff", function()
 			export(self, "txt", code); self.exported = "txt"; show(self, "teacher")
 		end, 0.4)
 		if exported then
@@ -1481,7 +1629,7 @@ function screens.teacher(self)
 			self.exported = nil
 		end
 	end
-	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "4527a0", "ffffff", function()
+	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "4f2fb0", "ffffff", function()
 		show(self, "menu")
 	end)
 end
@@ -1491,11 +1639,12 @@ end
 ---------------------------------------------------------------------------
 
 local function toggle_row(self, r, y, label, info, on, fn)
-	box(r, W / 2, y, 640, 118, "ffffffcc")
-	text(r, 60, y + 20, label, 0.5, "1d2a33", nil, gui.PIVOT_W)
+	panel(r, W / 2, y, 640, 118, "fffcf5", 26, 4)
+	title_text(r, 60, y + 22, label, 0.46, "1d2a33", nil, 440, gui.PIVOT_W)
 	if info then text(r, 60, y - 24, info, 0.34, "5d6d77", 440, gui.PIVOT_W) end
 	-- switch: a pill with a knob, green when on
-	local sw = box(r, 590, y, 120, 60, on and "1e8a46" or "b0bec5")
+	local sw = rbox(r, 590, y, 120, 60, on and "22a356" or "b0bec5", 30)
+	circle(sw, on and 30 or -30, -3, 50, "00000030")
 	circle(sw, on and 30 or -30, 0, 50, "ffffff")
 	text(sw, on and -22 or 22, 0, on and T(self, "on") or T(self, "off"), 0.3, "ffffff")
 	local hit = box(r, W / 2, y, 640, 118, "00000000")
@@ -1505,8 +1654,8 @@ end
 function screens.settings(self)
 	local r = self.root
 	local s = self.save
-	background(self, r)
-	text(r, W / 2, 1200, T(self, "settings"), 1.0, "1d2a33")
+	background(self, r, nil, "paper")
+	heading(r, 1200, T(self, "settings"), "1d2a33")
 	local function flip(key)
 		return function()
 			s[key] = not s[key]
@@ -1526,10 +1675,10 @@ function screens.settings(self)
 	for i, key in ipairs(ORDER) do
 		local b = data.BINS[key]
 		local x = 70 + (i - 1) * 116
-		local t = box(r, x, 610, 100, 56, b.color)
+		local t = rbox(r, x, 610, 100, 60, b.color, 18)
 		symbol(t, 0, 0, 34, key, b.text)
 	end
-	text(r, 60, 500, T(self, "set_lang"), 0.5, "1d2a33", nil, gui.PIVOT_W)
+	title_text(r, 60, 500, T(self, "set_lang"), 0.46, "1d2a33", nil, 300, gui.PIVOT_W)
 	local pl = s.lang == "pl"
 	button(self, r, 470, 500, 130, 70, "PL", pl and "1d2a33" or "ffffff", pl and "ffffff" or "1d2a33", function()
 		s.lang = "pl"; store.save(s); show(self, "settings")
@@ -1537,7 +1686,7 @@ function screens.settings(self)
 	button(self, r, 610, 500, 130, 70, "EN", pl and "ffffff" or "1d2a33", pl and "1d2a33" or "ffffff", function()
 		s.lang = "en"; store.save(s); show(self, "settings")
 	end, 0.5)
-	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "1e8a46", "ffffff", function()
+	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "22a356", "ffffff", function()
 		show(self, "menu")
 	end)
 end
@@ -1595,7 +1744,7 @@ local function keypad(self, r, top)
 			button(self, r, x0 + 7 * (kw + gap) + (kw + gap) / 2, y, 2 * kw + gap, kh, "<-", "cfd8dc", "1d2a33", function()
 				class_backspace(self)
 			end, 0.5)
-			button(self, r, x0 + 9 * (kw + gap), y, kw, kh, "OK", "1e8a46", "ffffff", function()
+			button(self, r, x0 + 9 * (kw + gap), y, kw, kh, "OK", "22a356", "ffffff", function()
 				class_enter(self)
 			end, 0.42)
 		end
@@ -1605,8 +1754,8 @@ end
 function screens.class(self)
 	local r = self.root
 	local s = self.save
-	background(self, r)
-	text(r, W / 2, 1200, T(self, "class_title"), 1.0, "1d2a33")
+	background(self, r, nil, "paper")
+	heading(r, 1200, T(self, "class_title"), "1d2a33")
 	text(r, W / 2, 1110, T(self, "class_info"), 0.42, "3b4a54", 620)
 
 	local function field(y, label, value, id)
@@ -1616,7 +1765,7 @@ function screens.class(self)
 			self.focus = id
 			show(self, "class")
 		end)
-		if focused then box(f, 0, -36, 600, 5, "1e8a46") end
+		if focused then rbox(f, 0, -30, 560, 8, "22a356", 8) end
 		local shown = value ~= "" and value or (focused and "" or T(self, "tap_to_type"))
 		text(f, -280, 0, shown .. (focused and "|" or ""), 0.6, value ~= "" and "1d2a33" or "9aa7ae", nil, gui.PIVOT_W)
 	end
@@ -1635,7 +1784,10 @@ function screens.class(self)
 		for i = 1, math.min(10, #board) do
 			local e = board[i]
 			local y = 670 - (i - 1) * 40
-			if i % 2 == 1 then box(r, W / 2, y, 620, 38, "ffffffaa") end
+			if i % 2 == 1 then
+				local rowb = rbox(r, W / 2, y, 630, 38, "ffffff", 14)
+				gui.set_color(rowb, vmath.vector4(1, 1, 1, 0.75))
+			end
 			text(r, 70, y, i .. ".", 0.42, "5d6d77", nil, gui.PIVOT_W)
 			text(r, 120, y, e.nick, 0.42, "1d2a33", nil, gui.PIVOT_W)
 			text(r, 420, y, e.date .. "  " .. (e.mode == "daily" and T(self, "daily_short") or ""), 0.34, "5d6d77", nil, gui.PIVOT_W)
@@ -1643,7 +1795,7 @@ function screens.class(self)
 		end
 		text(r, W / 2, 230, T(self, "class_local"), 0.36, "5d6d77", 620)
 	end
-	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "1e8a46", "ffffff", function()
+	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "22a356", "ffffff", function()
 		self.focus = nil
 		store.save(self.save)
 		show(self, "menu")
