@@ -36,9 +36,9 @@ One wrong item can spoil a whole load of recycling, and Polish municipalities mu
 ## How we built it
 - **Defold 1.14.2**, built from the command line with the official `bob.jar` (Java 25) to an HTML5 bundle, with a custom page template (loading screen hooked into Defold's progress events, favicon, title).
 - **Lua, about 3,000 lines** in eight modules: screens and game loop, rules data, sourced facts, effects, shape icons, a deterministic random generator for the daily seed, the save file and the PL/EN text.
-- **No image files.** Every bin, item, star and symbol is built from Defold GUI nodes in code. Stars are five rhombi (a square rotated inside a non-uniformly scaled parent) plus a pentagon. Particles are GUI nodes animated with `gui.animate` and capped so they never flood the node budget.
+- **Art drawn by code.** A Python script (`tools/make_art.py`, Pillow) draws every picture: sticker-style items from shape lists, the bins, a UI kit of rounded slice-9 shapes and soft shadows, and a background scene for each room. Nothing downloaded, nothing AI-generated. Particles are GUI nodes animated with `gui.animate` and capped so they never flood the node budget.
 - **Teacher export** builds the summary in Lua and passes it to a few lines of JavaScript (`html5.run`) to copy, print or download it. Nothing leaves the device.
-- **Automated browser tests** (headless Chrome via puppeteer) play the real build: the tutorial, all five levels, endless, daily, quiz, teacher mode, the keypad; a mobile test with real touch events in a 390x844 portrait viewport; a colour-blindness test through deuteranopia/protanopia filters; and a performance test (60 fps in a busy endless game in headless Chrome).
+- **Automated browser tests** (headless Chrome via puppeteer) play the real build: the tutorial, all five levels, endless, daily, quiz, teacher mode, the keypad; a mobile test with real touch events in a 390x844 portrait viewport; a colour-blindness test through deuteranopia/protanopia filters; and a performance test (about 60 fps in a busy endless game in headless Chrome).
 - The facts were checked against the current consolidated legal texts in the Sejm database.
 
 ## Challenges we ran into

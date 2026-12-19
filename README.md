@@ -42,8 +42,9 @@ The first time you press PLAY, a **tutorial** walks you through three items: dra
 | **Endless** | The original arcade mode: faster with every correct item. |
 | **Class board** | Class code + nickname, typed on an **in-game keypad** (works on phones without the browser keyboard). Scores go on that class's board (stored on the device). |
 | **Cheat sheet** | One page per bin: what goes in, and the traps that only look like they belong. Shows your mastery for that bin. |
-| **Juice** | Particle bursts in the bin's colours, elastic bin wobble, screen shake and a heart pop on mistakes, combo popups and confetti, a smooth score counter, cards that lean while dragged, 10 synthesised sounds. |
-| **Accessibility** | Every bin has its own **shape** (square, diamond, circle, leaf, cross, "!") as well as its colour, name and number, so nothing depends on telling colours apart. **Large text**, **sound on/off** and **reduced motion** (no shake, confetti or flying text; follows the system setting on first run). Atkinson Hyperlegible font. PL / EN. |
+| **Look** | A picture for every room (kitchen, school, bathroom, garage & garden, a dramatic trap wave), sticker-style item art with outlines and shading, chunky 3D buttons, rounded cards with soft shadows, a title screen with bouncing letters and bins, Titan One headings, screens that fade in. |
+| **Juice** | Particle bursts in the bin's colours, elastic bin wobble, screen shake and a heart pop on mistakes, combo popups and confetti, a smooth score counter, cards that lean while dragged, a glow behind the bin you aim at and a ring of light when it swallows an item, 10 synthesised sounds. |
+| **Accessibility** | Every bin has its own **shape** (square, diamond, circle, leaf, cross, "!") as well as its colour, name and number, so nothing depends on telling colours apart. **Large text**, **sound on/off** and **reduced motion** (no shake, confetti or flying text; follows the system setting on first run). Atkinson Hyperlegible for reading text. PL / EN. |
 | **Web** | Runs in any modern browser, phone or computer, no install. Custom loading screen, favicon, version number. |
 
 ## Screenshots
@@ -89,18 +90,18 @@ Which item goes in which bin **in detail** (receipts, mugs, toothbrushes...) is 
 ## How it was built
 
 - **Engine:** Defold 1.14.2, built from the command line with the official `bob.jar` and Java 25. Target: HTML5 (WebAssembly), so judges and classes can play in a browser with no install. The same project also builds for Android, iOS and desktop.
-- **Code:** Lua, about 3,000 lines in `main/`:
+- **Code:** Lua, about 3,100 lines in `main/`, plus the Python art generator:
   - `game.gui_script`: all screens (menu, tutorial, levels, play, results, quiz, teacher mode, facts, cheat sheet, class, settings), the game loop, drag/flick/keyboard input, scoring, the learning stats and the teacher export;
   - `data.lua`: bins, items, rooms, levels and the star rule;
   - `facts.lua`: the "Why it matters" facts with their sources;
   - `fx.lua`: particles, confetti, punch text, wobble and flash, all built from GUI nodes, with a live-particle cap and a reduced-motion mode;
-  - `icons.lua`: draws all 56 item pictures from flat shapes (boxes, ellipses, arcs) at runtime;
+  - `icons.lua`: describes all 56 item pictures as lists of simple shapes (boxes, ellipses, arcs) and shows the rendered sticker;
   - `rng.lua`: a small deterministic random generator (Park-Miller) for the daily seed;
   - `store.lua`: the save file (stars, best scores, mastery, class boards, class totals, settings);
   - `i18n.lua`: Polish and English text.
-- **No image files.** Every bin, item, star, symbol and button is a Defold GUI node created from code. Stars are five rhombi (a square turned 45° inside a parent with a non-uniform scale) plus a pentagon. The only assets are the font and ten sound effects.
+- **Art drawn by code.** `tools/make_art.py` (Python + Pillow) draws every picture in the game: it turns the shape lists in `icons.lua` into sticker sprites (rounded corners, light-to-dark shading, a dark outline and a soft shadow), draws the six wheelie bins, the UI kit (rounded slice-9 shapes, blurred shadows, stars, hearts, the six bin symbols, a pointing hand) and the six room scenes as flat vector illustrations. It writes three texture atlases (`assets/ui.atlas`, `items.atlas`, `bg.atlas`). Nothing is downloaded or AI-generated. All screens are still built from code as Defold GUI nodes; the buttons, cards and panels use the rounded images with slice-9 scaling, so one small image fits every size.
 - **Page template:** `web/engine_template.html` and `web/binhero.css` (based on Defold's built-in template) give the loading screen, which is hooked into Defold's `ProgressView`, plus the favicon and title.
-- **Font:** Atkinson Hyperlegible Bold (Braille Institute, SIL Open Font License, see `assets/fonts/OFL.txt`), chosen because it is easy to read for younger players and players with low vision. It includes all Polish letters.
+- **Fonts:** Atkinson Hyperlegible Bold (Braille Institute, SIL Open Font License, see `assets/fonts/OFL.txt`) for all reading text, chosen because it is easy to read for younger players and players with low vision; Titan One (Rodrigo Fuenzalida, SIL Open Font License, see `assets/fonts/OFL-TitanOne.txt`) for headings and buttons. Both include all Polish letters.
 - **Sounds:** generated by `tools/make_sounds.py` (pure Python: synthesised tones and a filtered-noise whoosh).
 - **Flick aim assist:** a downward flick follows the straight line of the swipe into the bin it points at. Input arrives once per frame, so a swipe that fits inside one frame is measured over at least one frame instead of being dropped.
 - **Teacher export:** the summary is built in Lua and handed to a few lines of JavaScript (`html5.run`) that copy it, open a printable page or download a file. Nothing is sent anywhere.
@@ -112,7 +113,7 @@ Automated headless-Chrome tests in `tools/test/` play the real HTML5 build (the 
 - `play-and-screenshot.js`: the full run. Tutorial (drag, flick, a deliberate trap mistake, a key press), all five levels including the boss, endless until game over, cheat sheet, class code on the keypad, daily challenge, class board, teacher mode, the quiz, facts and settings. It checks each step and takes the screenshots.
 - `mobile-test.js`: an iPhone-sized portrait viewport (390x844) with real touch events: keypad entry, finger drag and flick.
 - `a11y-test.js`: renders the game through deuteranopia and protanopia colour matrices and checks the large-text setting.
-- `perf-test.js`: the loading screen on a throttled connection, then 20 s of a busy endless game. On my laptop (headless Chrome with SwiftShader software rendering) it measured 60 fps from `requestAnimationFrame`, engine average 60.1, minimum 59.8.
+- `perf-test.js`: the loading screen on a throttled connection, then 20 s of a busy endless game. On my laptop (headless Chrome with SwiftShader software rendering) it measured 59.4 fps from `requestAnimationFrame`, engine average 60.3, minimum 52.6 (after the visual update, with the browser running at the lowest process priority).
 
 ### Build it yourself
 
@@ -141,10 +142,10 @@ I reused only my **knowledge** of which items people get wrong, not any code. Th
 
 AI tools were allowed by the rules, and I used them. I disclose it here:
 
-- I used **Claude (Anthropic)** as a coding assistant. It wrote most of the code: the Lua game code, the shape-based icons, the effects, the page template, the sound script and the browser tests, following my direction (the game idea, the five bins plus drop-off point, the trap list, the daily seed, the class code, and the features of this version: tutorial, levels by room, learning loop, teacher mode, accessibility).
+- I used **Claude (Anthropic)** as a coding assistant. It wrote most of the code: the Lua game code, the shape-based icons, the art generator, the effects, the page template, the sound script and the browser tests, following my direction (the game idea, the five bins plus drop-off point, the trap list, the daily seed, the class code, and the features of this version: tutorial, levels by room, learning loop, teacher mode, accessibility).
 - The legal facts were looked up in the official Sejm database during the build, with AI help, and each is cited above so anyone can check them. I decided which items and rules go into the game.
 - I tested the game in the browser, and the automated browser tests, also written with AI help, play it and take the screenshots.
-- No AI-generated images, sounds or voices are in the game. All graphics are drawn from code, and the sounds come from a small Python script.
+- No AI-generated images, sounds or voices are in the game. All graphics are drawn from code (the game screens and `tools/make_art.py`), and the sounds come from a small Python script.
 
 I can explain how every part works: the game loop in `update_play`, the input handling in `press`, `move` and `release`, how the daily seed makes the same item sequence for everyone, how the quiz picks its questions, and how the icons and stars are built from shapes.
 
