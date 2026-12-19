@@ -244,6 +244,7 @@ function screens.menu(self)
 		{ T(self, "endless"), "2e7d5b", "ffffff", function() self.start_game(self, "free") end },
 		{ T(self, "daily") .. " " .. os.date("%d.%m"), "1f5fbf", "ffffff", function() self.start_game(self, "daily") end },
 		{ T(self, "guide"), "f2c230", "2a2a2a", function() self.guide_page = 1; show(self, "guide") end },
+		{ T(self, "quiz_menu"), "f57c00", "ffffff", function() self.result = nil; start_quiz(self) end },
 		{ T(self, "class"), "7a4a24", "ffffff", function() show(self, "class") end },
 		{ T(self, "settings"), "455a64", "ffffff", function() show(self, "settings") end },
 	}
@@ -417,6 +418,14 @@ local function popup(self, str, x, y, col, scale)
 	gui.animate(n, "color", vmath.vector4(c.x, c.y, c.z, 0), gui.EASING_INQUAD, 0.8, 0, function(_, node)
 		gui.delete_node(node)
 	end)
+end
+
+-- learning stats: how often each bin's items were sorted right (shown as "mastery")
+local function record(self, it, ok)
+	local bs = self.save.bin_stats
+	bs[it.bin] = bs[it.bin] or { seen = 0, ok = 0 }
+	bs[it.bin].seen = bs[it.bin].seen + 1
+	if ok then bs[it.bin].ok = bs[it.bin].ok + 1 end
 end
 
 local function shuffled(self, list)
@@ -603,6 +612,7 @@ local function resolve(self, idx, bin)
 	local key = ORDER[bin]
 	local it = o.it
 	self.done = self.done + 1
+	if self.mode ~= "tutorial" then record(self, it, key == it.bin) end
 	if it.trap then self.traps_seen = self.traps_seen + 1 end
 	gui.animate(o.node, "position", vmath.vector3(bin_x(bin), BIN_Y + 40, 0), gui.EASING_INQUAD, 0.15)
 	gui.animate(o.node, "scale", vmath.vector3(0.15, 0.15, 1), gui.EASING_INQUAD, 0.15, 0, function(_, n)
@@ -845,6 +855,194 @@ local function update_play(self, dt)
 end
 
 ---------------------------------------------------------------------------
+-- learning loop: mastery per bin and a 5-question quiz drawn from your mistakes
+---------------------------------------------------------------------------
+
+local QUIZ_N = 5
+
+local function mastery(self, key)
+	local st = self.save.bin_stats[key]
+	if not st or st.seen == 0 then return nil end
+	return math.floor(100 * st.ok / st.seen + 0.5)
+end
+
+-- six small bin-coloured tiles with the mastery % of each bin
+local function mastery_row(self, r, y)
+	for i, key in ipairs(ORDER) do
+		local b = data.BINS[key]
+		local x = 70 + (i - 1) * 116
+		local m = mastery(self, key)
+		box(r, x, y, 106, 92, "ffffffcc")
+		local tile = box(r, x, y + 22, 96, 34, b.color)
+		text(tile, 0, 0, bin_short(self, key), 0.24, b.text)
+		box(r, x, y - 12, 86, 12, "e0e6e2")
+		if m then
+			local bw = math.max(2, 86 * m / 100)
+			box(r, x - 43 + bw / 2, y - 12, bw, 12, m >= 80 and "1e8a46" or (m >= 50 and "f2a900" or "e53935"))
+		end
+		text(r, x, y - 34, m and (m .. "%") or "-", 0.34, "1d2a33")
+	end
+end
+
+local function has_mistakes(self)
+	for _, n in pairs(self.save.mistakes) do if n > 0 then return true end end
+	return false
+end
+
+-- questions: this run's mistakes first, then the most frequent past mistakes, then random traps
+local function quiz_questions(self)
+	local rnd = rng.new(os.time() + math.floor((socket.gettime() * 1000) % 100000))
+	local picked, used = {}, {}
+	local function add(it)
+		if it and not used[it.id] and #picked < QUIZ_N then used[it.id] = true; picked[#picked + 1] = it end
+	end
+	if self.result and self.result.mistakes then
+		for i = #self.result.mistakes, 1, -1 do add(data.BY_ID[self.result.mistakes[i]]) end
+	end
+	local past = {}
+	for id, n in pairs(self.save.mistakes) do
+		if n > 0 and data.BY_ID[id] then past[#past + 1] = { it = data.BY_ID[id], n = n + rnd:next() * 0.5 } end
+	end
+	table.sort(past, function(a, b) return a.n > b.n end)
+	for _, p in ipairs(past) do add(p.it) end
+	local guard = 0
+	while #picked < QUIZ_N and guard < 200 do
+		add(TRAPS[rnd:int(1, #TRAPS)])
+		guard = guard + 1
+	end
+	for i = #picked, 2, -1 do
+		local j = rnd:int(1, i)
+		picked[i], picked[j] = picked[j], picked[i]
+	end
+	return picked
+end
+
+local function start_quiz(self)
+	self.quiz = { list = quiz_questions(self), k = 1, right = 0, answer = nil, fixed = {} }
+	play_sound("click")
+	show(self, "quiz")
+end
+
+local function quiz_answer(self, i)
+	local q = self.quiz
+	if not q or q.answer then return end
+	local it = q.list[q.k]
+	q.answer = i
+	local ok = ORDER[i] == it.bin
+	record(self, it, ok)
+	if ok then
+		q.right = q.right + 1
+		local n = self.save.mistakes[it.id] or 0
+		if n > 0 then
+			self.save.mistakes[it.id] = n - 1
+			q.fixed[#q.fixed + 1] = it
+		end
+		play_sound(it.trap and "trap" or "ok")
+	else
+		self.save.mistakes[it.id] = (self.save.mistakes[it.id] or 0) + 1
+		play_sound("bad")
+	end
+	store.save(self.save)
+	show(self, "quiz")
+end
+
+local function quiz_next(self)
+	local q = self.quiz
+	q.k = q.k + 1
+	q.answer = nil
+	if q.k > #q.list then show(self, "quizdone") else show(self, "quiz") end
+end
+
+function screens.quiz(self)
+	local r = self.root
+	local q = self.quiz
+	local it = q.list[q.k]
+	background(self, r)
+	text(r, W / 2, 1215, T(self, "quiz"), 0.9, "f57c00")
+	for k = 1, #q.list do
+		local col = k < q.k and "f57c00" or (k == q.k and "1d2a33" or "c9d1cc")
+		circle(r, W / 2 + (k - (#q.list + 1) / 2) * 40, 1150, k == q.k and 24 or 18, col)
+	end
+	box(r, W / 2 + 6, 935, 420, 290, "00000025")
+	box(r, W / 2, 940, 420, 290, "fffdf7")
+	local ic = box(r, W / 2, 985, 1, 1, "00000000")
+	gui.set_scale(ic, vmath.vector3(1.7, 1.7, 1))
+	icons.draw(ic, it.icon)
+	text(r, W / 2, 860, name_of(self, it), 0.56, "1d2a33", 400)
+	text(r, W / 2, 750, T(self, "quiz_q"), 0.5, "1d2a33")
+
+	for i, key in ipairs(ORDER) do
+		local b = data.BINS[key]
+		local x = 130 + ((i - 1) % 3) * 230
+		local y = 600 - math.floor((i - 1) / 3) * 180
+		local dim = q.answer and key ~= it.bin and i ~= q.answer
+		local btn = button(self, r, x, y, 214, 160, "", dim and "b0bec5" or b.color, b.text, function()
+			quiz_answer(self, i)
+		end)
+		local bi = box(btn, 0, 22, 1, 1, "00000000")
+		gui.set_scale(bi, vmath.vector3(0.8, 0.8, 1))
+		icons.draw(bi, b.icon)
+		text(btn, 0, -38, bin_name(self, key), 0.32, b.text, 200)
+		text(btn, -88, 62, tostring(i), 0.32, b.text)
+		if q.answer and key == it.bin then
+			box(btn, 0, -82, 214, 8, "ffffff")
+		end
+		if q.answer == i and key ~= it.bin then
+			gui.set_euler(box(btn, 0, 0, 200, 8, "e53935"), vmath.vector3(0, 0, 30))
+		end
+	end
+
+	if q.answer then
+		local ok = ORDER[q.answer] == it.bin
+		local panel = box(r, W / 2, 175, W, 330, ok and "e8f5e9" or "ffebee")
+		box(panel, 0, 165, W, 6, ok and "1e8a46" or "e53935")
+		text(panel, 0, 120, ok and T(self, "quiz_ok") or T(self, "quiz_bad"), 0.7, ok and "1e8a46" or "c62e2e")
+		text(panel, 0, 50, it.why[self.save.lang], 0.44, "1d2a33", 640)
+		button(self, panel, 0, -90, 360, 84, q.k < #q.list and T(self, "next") or T(self, "quiz_end"), "1d2a33", "ffffff", function()
+			quiz_next(self)
+		end, 0.6)
+	else
+		text(r, W / 2, 150, T(self, "quiz_hint"), 0.38, "5d6d77", 620)
+		button(self, r, W / 2, 70, 240, 64, T(self, "menu"), "1d2a33", "ffffff", function()
+			show(self, "menu")
+		end, 0.45)
+	end
+end
+
+function screens.quizdone(self)
+	local r = self.root
+	local q = self.quiz
+	background(self, r)
+	text(r, W / 2, 1200, T(self, "quiz"), 0.9, "f57c00")
+	text(r, W / 2, 1080, q.right .. " / " .. #q.list, 2.0, q.right == #q.list and "1e8a46" or "1d2a33")
+	local msg = q.right == #q.list and "quiz_perfect" or (q.right >= 3 and "quiz_good" or "quiz_try")
+	text(r, W / 2, 970, T(self, msg), 0.5, "1d2a33", 620)
+	if #q.fixed > 0 then
+		text(r, 40, 900, T(self, "quiz_fixed"), 0.46, "1e8a46", nil, gui.PIVOT_W)
+		for k, it in ipairs(q.fixed) do
+			local y = 840 - (k - 1) * 70
+			box(r, W / 2, y, 640, 62, "ffffffcc")
+			local ic = box(r, 70, y, 1, 1, "00000000")
+			gui.set_scale(ic, vmath.vector3(0.5, 0.5, 1))
+			icons.draw(ic, it.icon)
+			text(r, 115, y, name_of(self, it), 0.42, "1d2a33", nil, gui.PIVOT_W)
+			local b = data.BINS[it.bin]
+			local chip = box(r, 590, y, 180, 36, b.color)
+			text(chip, 0, 0, "> " .. bin_short(self, it.bin), 0.28, b.text)
+		end
+	end
+	text(r, 40, 440, T(self, "mastery"), 0.42, "1d2a33", nil, gui.PIVOT_W)
+	mastery_row(self, r, 374)
+	if q.right == #q.list then fx.confetti(box(r, 0, 0, 0, 0, "00000000"), W, H, 60, RM(self)) end
+	button(self, r, W / 2, 200, 460, 88, T(self, "quiz_again"), "f57c00", "ffffff", function()
+		start_quiz(self)
+	end, 0.6)
+	button(self, r, W / 2, 90, 460, 76, T(self, "menu"), "1d2a33", "ffffff", function()
+		show(self, "menu")
+	end)
+end
+
+---------------------------------------------------------------------------
 -- results
 ---------------------------------------------------------------------------
 
@@ -856,15 +1054,15 @@ function screens.over(self)
 	if res.mode == "level" then
 		title = res.stars > 0 and T(self, "level_done") or T(self, "level_failed")
 	end
-	text(r, W / 2, 1200, title, 0.9, "1d2a33")
+	text(r, W / 2, 1215, title, 0.85, "1d2a33")
 	if res.mode == "level" then
 		-- stars pop in one by one
 		for k = 1, 3 do
-			local sx = W / 2 + (k - 2) * 120
-			star(r, sx + 3, 1080 - 4, 110, "00000030")
-			star(r, sx, 1080, 110, "cfd8dc")
+			local sx = W / 2 + (k - 2) * 110
+			star(r, sx + 3, 1110 - 4, 96, "00000030")
+			star(r, sx, 1110, 96, "cfd8dc")
 			if k <= res.stars then
-				local st = star(r, sx, 1080, 110, "ffc107")
+				local st = star(r, sx, 1110, 96, "ffc107")
 				gui.set_scale(st, vmath.vector3(0.01, 0.01, 1))
 				if RM(self) then
 					gui.set_scale(st, vmath.vector3(1, 1, 1))
@@ -882,49 +1080,60 @@ function screens.over(self)
 			end)
 			self.confetti_after = true
 		end
-		text(r, W / 2, 985, T(self, "score") .. ": " .. res.score, 0.6, "1e8a46")
+		text(r, W / 2, 1018, T(self, "score") .. ": " .. res.score, 0.56, "1e8a46")
 	else
-		text(r, W / 2, 1080, tostring(res.score), 2.2, "1e8a46")
+		text(r, W / 2, 1100, tostring(res.score), 1.9, "1e8a46")
 	end
 	if res.new_best and res.mode ~= "level" then
-		local nb = text(r, W / 2, 990, T(self, "new_best"), 0.7, "c62e2e")
-		gui.animate(nb, "scale", vmath.vector3(0.8, 0.8, 1), gui.EASING_INOUTQUAD, 0.5, 0, nil, gui.PLAYBACK_LOOP_PINGPONG)
+		local nb = text(r, W / 2, 1020, T(self, "new_best"), 0.6, "c62e2e")
+		gui.animate(nb, "scale", vmath.vector3(0.7, 0.7, 1), gui.EASING_INOUTQUAD, 0.5, 0, nil, gui.PLAYBACK_LOOP_PINGPONG)
 	end
 	local acc = res.done > 0 and math.floor(100 * res.correct / res.done + 0.5) or 0
-	text(r, W / 2, 925, T(self, "accuracy") .. ": " .. acc .. "%   ·   " .. T(self, "traps") .. ": " .. res.traps_ok .. "/" .. res.traps_seen, 0.5, "1d2a33")
-	text(r, W / 2, 884, T(self, "combo") .. " max: " .. res.best_streak .. "   ·   " .. res.done .. " " .. T(self, "items"), 0.44, "3b4a54")
+	text(r, W / 2, 966, T(self, "accuracy") .. ": " .. acc .. "%   ·   " .. T(self, "traps") .. ": " .. res.traps_ok .. "/" .. res.traps_seen .. "   ·   " .. T(self, "combo") .. " max: " .. res.best_streak, 0.42, "1d2a33", 680)
 
-	-- items to review (unique, newest first)
+	-- what you learned: the items you missed (unique, newest first) with the rule behind each
 	local seen, list = {}, {}
 	for i = #res.mistakes, 1, -1 do
 		local id = res.mistakes[i]
 		if not seen[id] then seen[id] = true; list[#list + 1] = data.BY_ID[id] end
 		if #list >= 3 then break end
 	end
-	local y = 810
+	local y = 910
+	text(r, 40, y, T(self, "learned"), 0.5, "1d2a33", nil, gui.PIVOT_W)
+	y = y - 30
 	if #list == 0 then
-		text(r, W / 2, y - 30, T(self, "perfect"), 0.55, "1e8a46", 600)
+		box(r, W / 2, y - 50, 640, 90, "ffffffcc")
+		text(r, W / 2, y - 50, T(self, "perfect"), 0.5, "1e8a46", 600)
+		y = y - 110
 	else
-		text(r, 50, y, T(self, "hardest"), 0.5, "1d2a33", nil, gui.PIVOT_W)
-		y = y - 40
 		for _, it in ipairs(list) do
 			local b = data.BINS[it.bin]
-			box(r, W / 2, y - 62, 640, 128, "ffffffcc")
-			local ic = box(r, 95, y - 62, 1, 1, "00000000")
-			gui.set_scale(ic, vmath.vector3(0.8, 0.8, 1))
+			box(r, W / 2, y - 50, 660, 100, "ffffffcc")
+			local ic = box(r, 70, y - 50, 1, 1, "00000000")
+			gui.set_scale(ic, vmath.vector3(0.66, 0.66, 1))
 			icons.draw(ic, it.icon)
-			text(r, 160, y - 22, name_of(self, it), 0.46, "1d2a33", nil, gui.PIVOT_W)
-			local chip = box(r, 578, y - 22, 180, 36, b.color)
-			text(chip, 0, 0, bin_name(self, it.bin), 0.3, b.text, 170)
-			local why = text(r, 160, y - 72, it.why[self.save.lang], 0.36, "3b4a54", 500, gui.PIVOT_W)
-			y = y - 140
+			text(r, 125, y - 22, name_of(self, it), 0.42, "1d2a33", nil, gui.PIVOT_W)
+			local chip = box(r, 590, y - 22, 180, 32, b.color)
+			text(chip, 0, 0, "> " .. bin_short(self, it.bin), 0.28, b.text)
+			text(r, 125, y - 64, it.why[self.save.lang], 0.33, "3b4a54", 560, gui.PIVOT_W)
+			y = y - 108
 		end
 	end
 
+	-- mastery per bin (all games so far)
+	text(r, 40, y - 14, T(self, "mastery"), 0.42, "1d2a33", nil, gui.PIVOT_W)
+	mastery_row(self, r, y - 80)
+	y = y - 140
+
+	-- quiz drawn from the mistakes
+	if #list > 0 or has_mistakes(self) then
+		button(self, r, W / 2, math.max(300, y - 50), 560, 70, T(self, "quiz_btn"), "f57c00", "ffffff", function()
+			start_quiz(self)
+		end, 0.46)
+	end
 	local s = self.save
 	if res.saved then
-		text(r, W / 2, 300, T(self, "saved_in") .. " " .. s.class_code, 0.44, "2e5a3c")
-		text(r, W / 2, 262, s.class_code .. " · " .. s.nick .. " · " .. res.score .. " · " .. os.date("%d.%m.%Y") .. " · " .. res.mode, 0.4, "5d6d77")
+		text(r, W / 2, 238, T(self, "saved_in") .. " " .. s.class_code .. " (" .. s.nick .. ")", 0.36, "2e5a3c")
 	end
 	local next_lv = res.mode == "level" and res.stars > 0 and data.LEVELS[res.level + 1]
 	if next_lv then
@@ -964,6 +1173,8 @@ function screens.guide(self)
 	text(r, 215, 1190, bin_name(self, key), 0.85, b.text, 470, gui.PIVOT_W)
 	text(r, 215, 1120, self.save.lang == "pl" and b.hint_pl or b.hint_en, 0.46, b.text, 470, gui.PIVOT_W)
 	text(r, 690, 1250, T(self, "page") .. " " .. self.guide_page .. "/" .. #ORDER, 0.38, b.text, nil, gui.PIVOT_E)
+	local m = mastery(self, key)
+	text(r, 215, 1050, T(self, "mastery_short") .. ": " .. (m and (m .. "%") or "-"), 0.4, b.text, nil, gui.PIVOT_W)
 
 	-- items that go here (not traps)
 	local goes, traps = {}, {}
@@ -1308,7 +1519,9 @@ function on_input(self, action_id, action)
 	elseif action_id == H_TEXT and self.screen == "class" then
 		class_type(self, action.text)
 	elseif action.pressed then
-		if KEYS[action_id] then
+		if KEYS[action_id] and self.screen == "quiz" then
+			quiz_answer(self, KEYS[action_id])
+		elseif KEYS[action_id] then
 			key_send(self, KEYS[action_id])
 		elseif action_id == H_BACKSPACE and self.screen == "class" then
 			local s = self.save
