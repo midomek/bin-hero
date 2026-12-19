@@ -213,6 +213,7 @@ end
 ---------------------------------------------------------------------------
 
 local screens = {}
+local start_quiz -- defined in the learning-loop section below
 
 local function show(self, name)
 	if self.root then gui.delete_node(self.root) end
@@ -783,7 +784,8 @@ function screens.play(self)
 		gui.animate(t1, "color", C("2e5a3c00"), gui.EASING_INQUAD, 0.8, 2.2, function(_, n) gui.delete_node(n) end)
 	end
 	if self.mode ~= "tutorial" then
-		local hint = text(r, W / 2, 680, T(self, "how"), 0.5, "2e5a3c", 560)
+		local boss = self.mode == "level" and data.LEVELS[self.level].boss
+		local hint = text(r, W / 2, boss and 600 or 680, T(self, "how"), 0.5, "2e5a3c", 560)
 		gui.animate(hint, "color", C("2e5a3c00"), gui.EASING_INQUAD, 1.0, 3.0, function(_, n) gui.delete_node(n) end)
 	end
 end
@@ -967,7 +969,7 @@ local function quiz_questions(self)
 	return picked
 end
 
-local function start_quiz(self)
+start_quiz = function(self) -- declared near the top, so the menu can use it
 	self.quiz = { list = quiz_questions(self), k = 1, right = 0, answer = nil, fixed = {} }
 	play_sound("click")
 	show(self, "quiz")
@@ -1104,6 +1106,7 @@ function screens.over(self)
 	local title = res.mode == "daily" and T(self, "daily_done") or T(self, "over")
 	if res.mode == "level" then
 		title = res.stars > 0 and T(self, "level_done") or T(self, "level_failed")
+		if res.stars > 0 and data.LEVELS[res.level].boss then title = T(self, "hero_done") end
 	end
 	text(r, W / 2, 1215, title, 0.85, "1d2a33")
 	if res.mode == "level" then

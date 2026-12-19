@@ -1,121 +1,124 @@
-// Automated browser test for the Bin Hero HTML5 build: plays the game and takes screenshots.
-// Usage: npm i puppeteer-core; serve dist/ on :8765; CHROME_PATH=... node play-and-screenshot.js <out-dir> [url]
-const puppeteer = require('puppeteer-core');
-const path = require('path');
+// Full browser test for the Bin Hero HTML5 build: plays every mode and takes the README screenshots.
+// Usage: npm i puppeteer-core; serve dist/ on :8765 (python -m http.server 8765 --directory dist);
+//        CHROME_PATH=<chrome or chrome-headless-shell> node play-and-screenshot.js <out-dir> [url]
+// Menu grid (game coordinates, 720x1280, origin bottom-left):
+//   PLAY 360,664 | ENDLESS 227,556 DAILY 493,556 | CHEAT SHEET 227,470 QUIZ 493,470
+//   CLASS 227,384 TEACHER 493,384 | WHY 227,298 SETTINGS 493,298
+const { open, sleep, binX } = require('./lib.js');
 const OUT = process.argv[2];
-const URL = process.argv[3] || 'http://localhost:8765/index.html?debug';
-// Path to a Chrome / chrome-headless-shell binary: set CHROME_PATH.
-const CHROME = process.env.CHROME_PATH;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const KEYS = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL-', 'ZXCVBNM'];
+const keyPos = (ch) => { for (let r = 0; r < 4; r++) { const i = KEYS[r].indexOf(ch); if (i >= 0) return [45 + i * 70, 660 - r * 84]; } };
 
 (async () => {
-  const browser = await puppeteer.launch({
-    executablePath: CHROME, headless: true,
-    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'],
-  });
-  const page = await browser.newPage();
-  await page.setViewport({ width: 600, height: 1000, deviceScaleFactor: 1 });
-  const errors = [];
-  page.on('console', (m) => { const t = m.text(); if (/error|ERROR|attempt|stack/i.test(t)) errors.push(t); });
-  page.on('pageerror', (e) => errors.push('PAGEERROR ' + e.message));
-  await page.goto(URL, { waitUntil: 'networkidle0' });
-  await sleep(4000);
-  const rect = await page.evaluate(() => { const r = document.querySelector('canvas').getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width, h: r.height }; });
-  const P = (x, y) => [rect.l + (x / 720) * rect.w, rect.t + ((1280 - y) / 1280) * rect.h];
-  const click = async (x, y) => { const [a, b] = P(x, y); await page.mouse.move(a, b); await sleep(40); await page.mouse.down(); await sleep(70); await page.mouse.up(); await sleep(400); };
-  const shot = async (name) => { await page.screenshot({ path: path.join(OUT, name), clip: { x: rect.l, y: rect.t, width: rect.w, height: rect.h } }); console.log('shot', name); };
-  const state = async () => page.evaluate(() => { const s = window.bh || { items: [] }; s.items = Array.isArray(s.items) ? s.items : Object.values(s.items || {}); return s; });
-  const binX = (bin) => 60 + 120 * ['paper', 'yellow', 'glass', 'bio', 'mixed', 'pszok'].indexOf(bin);
-  const dragTo = async (it, tx, ty, steps = 8, frac = 1) => {
-    const [a, b] = P(it.x, it.y); const [c, d] = P(tx, ty);
-    await page.mouse.move(a, b); await sleep(40); await page.mouse.down(); await sleep(40);
-    for (let i = 1; i <= steps; i++) { const f = frac * i / steps; await page.mouse.move(a + (c - a) * f, b + (d - b) * f); await sleep(20); }
-    await sleep(30); await page.mouse.up();
-  };
+  const g = await open({ clear: true, url: process.argv[3] });
+  const check = (cond, msg) => { if (!cond) { console.log('FAIL', msg); process.exitCode = 1; } else console.log('ok  ', msg); };
 
-  await shot('01-menu.png');
-  // English menu
-  await click(664, 1226); await sleep(300); await shot('02-menu-en.png');
-  await click(600, 1226);
+  // plays the current level/game until it ends; wrongAt = list of item counts at which to miss on purpose
+  async function playOut(wrongAt = [], useKeys = false) {
+    let n = 0;
+    for (let k = 0; k < 600; k++) {
+      const st = await g.state();
+      if (st.screen !== 'play') return st;
+      if (st.paused) { await sleep(700); await g.click(360, 640); continue; }
+      const it = st.items.filter((o) => o.state === 'fall' && o.y < 1050).sort((p, q) => p.y - q.y)[0];
+      if (!it) { await sleep(120); continue; }
+      const wrong = wrongAt.includes(n) ? (it.bin === 'mixed' ? 'paper' : 'mixed') : null;
+      if (useKeys && !wrong) await g.page.keyboard.press(String(['paper', 'yellow', 'glass', 'bio', 'mixed', 'pszok'].indexOf(it.bin) + 1), { delay: 60 });
+      else await g.drag(it.x, it.y, binX(wrong || it.bin), 240);
+      n++;
+      await sleep(140);
+    }
+    return g.state();
+  }
 
-  // play: sort correctly by dragging
-  await click(360, 660); await sleep(1500);
-  let st = await state(); console.log('state', JSON.stringify(st));
-  await shot('03-play-start.png');
-  let sorted = 0;
-  for (let k = 0; k < 40 && sorted < 8; k++) {
-    st = await state();
-    const it = st.items.find((o) => o.state === 'fall' && o.y < 1000);
-    if (it && !st.paused) {
-      if (sorted === 3) {
-        // flick instead of drag
-        console.log('flick', it.id, it.x, it.y); await dragTo(it, binX(it.bin), 240, 4, 0.4); await sleep(800); console.log('after flick', JSON.stringify((await state()).lives)); await shot('04b-after-flick.png');
-      } else {
-        await dragTo(it, binX(it.bin), 240);
-      }
-      sorted++;
-      await sleep(250);
-      if (sorted === 5) await shot('04-play-mid.png');
-    } else await sleep(300);
+  await g.shot(OUT, '01-menu.png');
+  await g.click(664, 1226); await sleep(300); await g.shot(OUT, '02-menu-en.png');
+  await g.click(600, 1226); await sleep(300);
+
+  // tutorial: drag, flick, trap (wrong once, then key 5)
+  await g.click(360, 664); await sleep(1500);
+  await g.shot(OUT, '16-tutorial-drag.png');
+  let st = await g.state(); check(st.mode === 'tutorial', 'first PLAY starts the tutorial');
+  await g.drag(st.items[0].x, st.items[0].y, binX('yellow'), 240); await sleep(1600);
+  st = await g.state(); await g.flick(st.items[0].x, st.items[0].y, st.items[0].x + 20, st.items[0].y - 160); await sleep(1800);
+  st = await g.state(); await g.drag(st.items[0].x, st.items[0].y, binX('paper'), 240); await sleep(1200);
+  await g.shot(OUT, '05-trap-reason.png');
+  await g.click(360, 640); await sleep(1500);
+  await g.page.keyboard.press('5', { delay: 80 }); await sleep(2000);
+  st = await g.state(); check(st.screen === 'ready', 'tutorial ends on the goal screen');
+  await g.shot(OUT, '17-tutorial-goal.png');
+  await g.click(360, 250); await sleep(400);
+
+  // levels 1-4 and the boss
+  for (let lv = 1; lv <= 5; lv++) {
+    await g.shot(OUT, lv === 1 ? '13-levels.png' : '_levels.png');
+    await g.click(360, 1010 - (lv - 1) * 165); await sleep(400);
+    if (lv === 1) await g.shot(OUT, '14-level-intro.png');
+    if (lv === 5) await g.shot(OUT, '32-boss-intro.png');
+    await g.click(360, 180); await sleep(1200);
+    if (lv === 2) await g.shot(OUT, '03-play-start.png');
+    if (lv === 5) { await sleep(300); await g.shot(OUT, '33-boss-wave.png'); }
+    st = await playOut(lv === 1 ? [3, 9] : []);
+    check(st.screen === 'over' && st.levels && Object.keys(st.levels).length >= lv, 'level ' + lv + ' finished, stars saved');
+    await sleep(2200);
+    if (lv === 1) await g.shot(OUT, '15-level-stars.png');
+    if (lv === 5) await g.shot(OUT, '34-boss-clear.png');
+    await g.click(360, 76); await sleep(400); // back to levels
   }
-  st = await state(); console.log('after correct', JSON.stringify({ score: st.score, lives: st.lives }));
-  // wait for a trap and drag it to the bin it "looks" like (wrong)
-  for (let k = 0; k < 60; k++) {
-    st = await state();
-    const trap = st.items.find((o) => o.state === 'fall' && o.y < 1000 && ['receipt', 'pizzabox', 'milkcarton', 'drinkglass', 'bulb', 'battery', 'mirror', 'mug', 'juicecarton', 'tissue'].includes(o.id));
-    if (trap) { await dragTo(trap, trap.bin === 'mixed' ? binX('paper') : binX('glass'), 240); break; }
-    const other = st.items.find((o) => o.state === 'fall' && o.y < 700);
-    if (other && !st.paused) await dragTo(other, binX(other.bin), 240);
-    await sleep(250);
+  await g.shot(OUT, '35-levels-done.png');
+  await g.click(360, 110); await sleep(300);
+
+  // endless with keys, mistakes until game over
+  await g.click(227, 556); await sleep(1200);
+  st = await playOut([], true);
+  for (let k = 0; k < 120 && st.screen === 'play'; k++) {
+    if (st.paused) { await sleep(700); await g.click(360, 640); }
+    else { const it = st.items.find((o) => o.state === 'fall'); if (it) await g.page.keyboard.press(it.bin === 'pszok' ? '1' : '6', { delay: 60 }); }
+    await sleep(250); st = await g.state();
   }
-  await sleep(1300);
-  await shot('05-trap-reason.png');
-  st = await state(); console.log('after trap', JSON.stringify({ score: st.score, lives: st.lives, paused: st.paused }));
-  await click(360, 640); await sleep(300);
-  // lose remaining lives with key 6 on non-pszok items
-  for (let k = 0; k < 80; k++) {
-    st = await state();
-    if (st.screen !== 'play') break;
-    if (st.paused) { await sleep(800); await click(360, 640); continue; }
-    const it = st.items.find((o) => o.state === 'fall');
-    if (it) await page.keyboard.press(it.bin === 'pszok' ? '1' : '6');
-    await sleep(300);
-  }
-  await sleep(800);
-  await shot('06-game-over.png');
-  // guide
-  await click(360, 76); await sleep(400);
-  await click(360, 446); await sleep(400); await shot('07-guide-paper.png');
-  await click(610, 110); await click(610, 110); await sleep(300); await shot('08-guide-glass.png');
-  await click(360, 110);
-  // class
-  await click(360, 344); await sleep(300);
-  await click(360, 960); await page.keyboard.type('7b-sp12', {delay: 60}); await page.keyboard.press('Enter', {delay: 80}); await sleep(300);
-  await page.keyboard.type('Ania', {delay: 60}); await page.keyboard.press('Enter', {delay: 80}); await sleep(300);
-  await shot('09-class.png');
-  await click(360, 110);
-  // daily game, score something, then finish
-  await click(360, 548); await sleep(1200);
-  for (let k = 0; k < 30; k++) {
-    st = await state();
-    const it = st.items.find((o) => o.state === 'fall' && o.y < 1000);
-    if (it && !st.paused) await dragTo(it, binX(it.bin), 240, 5);
-    await sleep(200);
-  }
-  await shot('10-daily.png');
-  for (let k = 0; k < 120; k++) {
-    st = await state();
-    if (st.screen !== 'play') break;
-    if (st.paused) { await sleep(800); await click(360, 640); continue; }
-    const it = st.items.find((o) => o.state === 'fall');
-    if (it) await page.keyboard.press(it.bin === 'pszok' ? '1' : '6');
-    await sleep(300);
-  }
-  await sleep(800);
-  await shot('11-daily-over.png');
-  await click(360, 76); await sleep(300);
-  await click(360, 344); await sleep(300);
-  await shot('12-class-board.png');
-  console.log('ERRORS', errors.length, errors.slice(0, 20).join('\n'));
-  await browser.close();
+  await sleep(1500);
+  await g.shot(OUT, '06-game-over.png');
+  check(st.screen === 'over', 'endless ends after three mistakes');
+  await g.click(360, 76); await sleep(300);
+
+  // cheat sheet
+  await g.click(227, 470); await sleep(400); await g.shot(OUT, '07-guide-paper.png');
+  await g.click(610, 110); await g.click(610, 110); await sleep(300); await g.shot(OUT, '08-guide-glass.png');
+  await g.click(360, 110); await sleep(300);
+
+  // class code on the keypad
+  await g.click(227, 384); await sleep(300);
+  await g.click(360, 960); await sleep(200);
+  for (const ch of '7B-SP12') { const [x, y] = keyPos(ch); await g.click(x, y); }
+  await g.click(675, 408); // OK -> nickname
+  await g.page.keyboard.type('Ania', { delay: 60 }); await g.page.keyboard.press('Enter', { delay: 80 }); await sleep(300);
+  await g.shot(OUT, '09-class.png');
+  await g.click(360, 110); await sleep(300);
+
+  // daily challenge with one mistake
+  await g.click(493, 556); await sleep(1200);
+  await sleep(2500); await g.shot(OUT, '10-daily.png');
+  st = await playOut([5]);
+  await sleep(1500); await g.shot(OUT, '11-daily-over.png');
+  check(st.screen === 'over', 'daily challenge finishes');
+  await g.click(360, 76); await sleep(300);
+  await g.click(227, 384); await sleep(300); await g.shot(OUT, '12-class-board.png');
+  await g.click(360, 110); await sleep(300);
+
+  // teacher mode, quiz, why it matters, settings
+  await g.click(493, 384); await sleep(300); await g.shot(OUT, '24-teacher-mode.png');
+  await g.click(360, 110); await sleep(300);
+  await g.click(493, 470); await sleep(400);
+  for (let q = 0; q < 5; q++) { await g.click(360, 420); await sleep(300); if (q === 0) await g.shot(OUT, '20-quiz.png'); await g.click(360, 85); await sleep(300); }
+  st = await g.state(); check(st.screen === 'quizdone', 'quiz has five questions');
+  await g.shot(OUT, '21-quiz-result.png');
+  await g.click(360, 90); await sleep(300);
+  await g.click(227, 298); await sleep(300); await g.shot(OUT, '22-why-colours.png');
+  await g.click(360, 150); await sleep(300);
+  await g.click(493, 298); await sleep(300); await g.shot(OUT, '29-settings-accessibility.png');
+
+  const errs = g.errors.filter((e) => !/ASTC Array support/.test(e));
+  check(errs.length === 0, 'no script errors (' + errs.length + ')');
+  if (errs.length) console.log(errs.slice(0, 10).join('\n'));
+  await g.browser.close();
 })();
