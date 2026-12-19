@@ -7,6 +7,7 @@ local icons = require "main.icons"
 local i18n = require "main.i18n"
 local rng = require "main.rng"
 local store = require "main.store"
+local fx = require "main.fx"
 
 local W, H = 720, 1280
 local BIN_W = 120
@@ -88,9 +89,14 @@ local function text(parent, x, y, str, scale, col, width, pivot)
 	return n
 end
 
+local SAVE -- the save table, so helpers without `self` can read the settings
+
 local function play_sound(name)
+	if SAVE and SAVE.sound == false then return end
 	msg.post("#snd_" .. name, "play_sound")
 end
+
+local function RM(self) return self.save.reduced_motion == true end
 
 local function button(self, parent, x, y, w, h, label, col, tcol, fn, scale)
 	box(parent, x + 4, y - 6, w, h, "00000030")
@@ -104,7 +110,7 @@ local function heart(parent, x, y, col)
 	local h = box(parent, x, y, 1, 1, "00000000")
 	local d = box(h, 0, -5, 22, 22, col)
 	gui.set_euler(d, vmath.vector3(0, 0, 45))
-	return { circle(h, -8, 5, 22, col), circle(h, 8, 5, 22, col), d }
+	return { circle(h, -8, 5, 22, col), circle(h, 8, 5, 22, col), d, root = h }
 end
 
 local function set_heart(parts, col)
@@ -172,6 +178,10 @@ local screens = {}
 
 local function show(self, name)
 	if self.root then gui.delete_node(self.root) end
+	fx.live = 0
+	self.shake_t = 0
+	self.fx_layer = nil
+	self.hud = nil
 	self.buttons = {}
 	self.items = {}
 	self.drag = nil
@@ -229,31 +239,29 @@ function screens.menu(self)
 	button(self, r, 60, 1226, 76, 58, "?", "ffffff", "1d2a33", function()
 		self.start_game(self, "tutorial")
 	end, 0.6)
-	local LX, RX, BW = W / 2 - 133, W / 2 + 133, 254
-	button(self, r, LX, 556, BW, 84, T(self, "endless"), "2e7d5b", "ffffff", function()
-		self.start_game(self, "free")
-	end, 0.5)
-	button(self, r, RX, 556, BW, 84, T(self, "daily") .. " " .. os.date("%d.%m"), "1f5fbf", "ffffff", function()
-		self.start_game(self, "daily")
-	end, 0.44)
-	button(self, r, LX, 460, BW, 84, T(self, "guide"), "f2c230", "2a2a2a", function()
-		self.guide_page = 1
-		show(self, "guide")
-	end, 0.46)
-	button(self, r, RX, 460, BW, 84, T(self, "class"), "7a4a24", "ffffff", function()
-		show(self, "class")
-	end, 0.46)
-	self.menu_y = 364 -- next free button row (used by later rows)
+	-- the other modes in a two-column grid
+	local entries = {
+		{ T(self, "endless"), "2e7d5b", "ffffff", function() self.start_game(self, "free") end },
+		{ T(self, "daily") .. " " .. os.date("%d.%m"), "1f5fbf", "ffffff", function() self.start_game(self, "daily") end },
+		{ T(self, "guide"), "f2c230", "2a2a2a", function() self.guide_page = 1; show(self, "guide") end },
+		{ T(self, "class"), "7a4a24", "ffffff", function() show(self, "class") end },
+		{ T(self, "settings"), "455a64", "ffffff", function() show(self, "settings") end },
+	}
+	for i, e in ipairs(entries) do
+		local col = (i - 1) % 2
+		local row = math.floor((i - 1) / 2)
+		button(self, r, W / 2 + (col == 0 and -133 or 133), 556 - row * 92, 254, 80, e[1], e[2], e[3], e[4], 0.44)
+	end
 
 	local s = self.save
 	local db = (s.daily_date == today_str()) and s.daily_best or 0
 	local stars = 0
 	for _, lv in ipairs(data.LEVELS) do stars = stars + (s.levels[lv.id] or 0) end
-	text(r, W / 2, 262, T(self, "stars") .. ": " .. stars .. "/" .. (#data.LEVELS * 3) .. "     " .. T(self, "best") .. ": " .. s.best .. "     " .. T(self, "daily_best") .. ": " .. db, 0.44, "1d2a33", 660)
+	text(r, W / 2, 196, T(self, "stars") .. ": " .. stars .. "/" .. (#data.LEVELS * 3) .. "     " .. T(self, "best") .. ": " .. s.best .. "     " .. T(self, "daily_best") .. ": " .. db, 0.44, "1d2a33", 660)
 	if s.class_code ~= "" then
-		text(r, W / 2, 222, T(self, "class_title") .. ": " .. s.class_code .. (s.nick ~= "" and ("  ·  " .. s.nick) or ""), 0.42, "2e5a3c")
+		text(r, W / 2, 162, T(self, "class_title") .. ": " .. s.class_code .. (s.nick ~= "" and ("  ·  " .. s.nick) or ""), 0.42, "2e5a3c")
 	end
-	text(r, W / 2, 150, T(self, "goal"), 0.42, "3b4a54", 620)
+	text(r, W / 2, 106, T(self, "goal"), 0.38, "3b4a54", 640)
 
 	-- language toggle
 	local pl, en = self.save.lang == "pl", self.save.lang == "en"
@@ -385,7 +393,7 @@ end
 
 local function update_hud(self)
 	if not self.hud then return end
-	gui.set_text(self.hud.score, tostring(self.score))
+	gui.set_text(self.hud.score, tostring(self.shown_score or self.score))
 	for i, h in ipairs(self.hud.hearts) do
 		set_heart(h, i <= self.lives and "e53935" or "c9d1cc")
 	end
@@ -399,8 +407,12 @@ local function update_hud(self)
 end
 
 local function popup(self, str, x, y, col, scale)
-	local n = text(self.root, x, y, str, scale or 0.7, col)
-	gui.animate(n, "position.y", y + 80, gui.EASING_OUTQUAD, 0.8)
+	local n = text(self.fx_layer or self.root, x, y, str, scale or 0.7, col)
+	if not RM(self) then
+		gui.set_scale(n, vmath.vector3(0.2, 0.2, 1))
+		gui.animate(n, "scale", vmath.vector3(scale or 0.7, scale or 0.7, 1), gui.EASING_OUTBACK, 0.2)
+		gui.animate(n, "position.y", y + 80, gui.EASING_OUTQUAD, 0.8)
+	end
 	local c = C(col)
 	gui.animate(n, "color", vmath.vector4(c.x, c.y, c.z, 0), gui.EASING_INQUAD, 0.8, 0, function(_, node)
 		gui.delete_node(node)
@@ -551,7 +563,7 @@ end
 
 local function game_over(self)
 	self.paused = true
-	play_sound("over")
+	if not (self.mode == "level" and self.lives > 0) then play_sound("over") end
 	local s = self.save
 	self.result = {
 		score = self.score, mode = self.mode, correct = self.correct, done = self.done,
@@ -610,24 +622,41 @@ local function resolve(self, idx, bin)
 		local pts = (it.trap and 25 or 10) * mult
 		self.score = self.score + pts
 		popup(self, "+" .. pts, bin_x(bin), 300, it.trap and "c62e2e" or "1e8a46")
+		local bd = data.BINS[key]
+		fx.burst(self.fx_layer, bin_x(bin), BIN_Y + 80, { bd.color, bd.lid, "ffffff" }, 16, RM(self))
+		fx.wobble(self.bins[bin], RM(self))
 		if it.trap then
 			self.traps_ok = self.traps_ok + 1
-			popup(self, T(self, "trap_ok"), W / 2, 640, "c62e2e", 0.6)
+			local t = text(self.fx_layer, W / 2, 640, T(self, "trap_ok"), 0.8, "c62e2e")
+			fx.punch_text(t, RM(self), 0.4)
+			fx.burst(self.fx_layer, bin_x(bin), BIN_Y + 80, { "ffc107", "ffe082", "ffffff" }, 12, RM(self))
 			play_sound("trap")
 		else
 			play_sound("ok")
 		end
-		gui.animate(self.bins[bin], "scale", vmath.vector3(1.12, 1.12, 1), gui.EASING_OUTQUAD, 0.08, 0, nil, gui.PLAYBACK_ONCE_PINGPONG)
+		if self.streak % 5 == 0 and self.mode ~= "tutorial" then
+			-- combo milestone: the multiplier goes up
+			local t = text(self.fx_layer, W / 2, 760, string.format(T(self, "combo_up"), mult), 1.2, "f57c00")
+			fx.punch_text(t, RM(self), 0.6)
+			fx.confetti(self.fx_layer, W, H, 40, RM(self))
+			play_sound("combo")
+		end
 	else
 		self.streak = 0
 		if self.mode == "tutorial" then
 			tut_clear_ui(self) -- the same item comes back after the explanation
 		else
 			self.lives = self.lives - 1
+			local lost = self.hud and self.hud.hearts[self.lives + 1]
+			if lost and not RM(self) then
+				gui.animate(lost.root, "scale", vmath.vector3(1.7, 1.7, 1), gui.EASING_OUTQUAD, 0.15, 0, nil, gui.PLAYBACK_ONCE_PINGPONG)
+			end
+			play_sound("heart")
 			self.session_mistakes[#self.session_mistakes + 1] = it.id
 			self.save.mistakes[it.id] = (self.save.mistakes[it.id] or 0) + 1
 		end
 		play_sound("bad")
+		if RM(self) then fx.flash(self.root, W, H, "e5393540") else self.shake_t = 0.35 end
 		show_reason(self, it, key)
 	end
 	update_hud(self)
@@ -678,7 +707,9 @@ function screens.play(self)
 		progress = text(r, 640, 1192, "", 0.4, "1f5fbf")
 	end
 	self.hud = { score = score, hearts = hearts, combo = combo, progress = progress }
+	self.shown_score = self.score
 	update_hud(self)
+	self.fx_layer = box(r, 0, 0, 0, 0, "00000000")
 
 	-- start banner: level name (or the boss warning) and the controls
 	local title = self.mode == "level" and level_name(self, data.LEVELS[self.level]) or nil
@@ -835,8 +866,21 @@ function screens.over(self)
 			if k <= res.stars then
 				local st = star(r, sx, 1080, 110, "ffc107")
 				gui.set_scale(st, vmath.vector3(0.01, 0.01, 1))
-				gui.animate(st, "scale", vmath.vector3(1, 1, 1), gui.EASING_OUTBACK, 0.35, 0.25 + 0.3 * k)
+				if RM(self) then
+					gui.set_scale(st, vmath.vector3(1, 1, 1))
+				else
+					gui.animate(st, "scale", vmath.vector3(1, 1, 1), gui.EASING_OUTBACK, 0.35, 0.25 + 0.3 * k)
+				end
+				timer.delay(0.3 + 0.3 * k, false, function()
+					if self.screen == "over" then play_sound("star") end
+				end)
 			end
+		end
+		if res.stars > 0 then
+			timer.delay(0.4 + 0.3 * res.stars, false, function()
+				if self.screen == "over" then play_sound("level") end
+			end)
+			self.confetti_after = true
 		end
 		text(r, W / 2, 985, T(self, "score") .. ": " .. res.score, 0.6, "1e8a46")
 	else
@@ -899,6 +943,10 @@ function screens.over(self)
 	button(self, r, W / 2, 76, 460, 76, res.mode == "level" and T(self, "levels") or T(self, "menu"), "1d2a33", "ffffff", function()
 		show(self, res.mode == "level" and "levels" or "menu")
 	end)
+	if self.confetti_after then
+		self.confetti_after = false
+		fx.confetti(box(r, 0, 0, 0, 0, "00000000"), W, H, 70, RM(self))
+	end
 end
 
 ---------------------------------------------------------------------------
@@ -956,6 +1004,55 @@ function screens.guide(self)
 		show(self, "guide")
 	end, 0.9)
 	button(self, r, W / 2, 110, 220, 80, T(self, "back"), "1e8a46", "ffffff", function()
+		show(self, "menu")
+	end)
+end
+
+---------------------------------------------------------------------------
+-- settings
+---------------------------------------------------------------------------
+
+local function toggle_row(self, r, y, label, info, on, fn)
+	box(r, W / 2, y, 640, 118, "ffffffcc")
+	text(r, 60, y + 20, label, 0.5, "1d2a33", nil, gui.PIVOT_W)
+	if info then text(r, 60, y - 24, info, 0.34, "5d6d77", 440, gui.PIVOT_W) end
+	-- switch: a pill with a knob, green when on
+	local sw = box(r, 590, y, 120, 60, on and "1e8a46" or "b0bec5")
+	circle(sw, on and 30 or -30, 0, 50, "ffffff")
+	text(sw, on and -22 or 22, 0, on and T(self, "on") or T(self, "off"), 0.3, "ffffff")
+	local hit = box(r, W / 2, y, 640, 118, "00000000")
+	self.buttons[#self.buttons + 1] = { node = hit, fn = fn }
+end
+
+function screens.settings(self)
+	local r = self.root
+	local s = self.save
+	background(self, r)
+	text(r, W / 2, 1200, T(self, "settings"), 1.0, "1d2a33")
+	local function flip(key)
+		return function()
+			s[key] = not s[key]
+			store.save(s)
+			show(self, "settings")
+		end
+	end
+	toggle_row(self, r, 1060, T(self, "set_sound"), T(self, "set_sound_i"), s.sound ~= false, function()
+		s.sound = (s.sound == false)
+		store.save(s)
+		show(self, "settings")
+	end)
+	toggle_row(self, r, 925, T(self, "set_motion"), T(self, "set_motion_i"), s.reduced_motion == true, flip("reduced_motion"))
+	self.settings_y = 790 -- next free row
+	-- language
+	text(r, 60, 640, T(self, "set_lang"), 0.5, "1d2a33", nil, gui.PIVOT_W)
+	local pl = s.lang == "pl"
+	button(self, r, 470, 640, 130, 70, "PL", pl and "1d2a33" or "ffffff", pl and "ffffff" or "1d2a33", function()
+		s.lang = "pl"; store.save(s); show(self, "settings")
+	end, 0.5)
+	button(self, r, 610, 640, 130, 70, "EN", pl and "ffffff" or "1d2a33", pl and "1d2a33" or "ffffff", function()
+		s.lang = "en"; store.save(s); show(self, "settings")
+	end, 0.5)
+	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "1e8a46", "ffffff", function()
 		show(self, "menu")
 	end)
 end
@@ -1032,6 +1129,16 @@ end
 function init(self)
 	msg.post(".", "acquire_input_focus")
 	self.save = store.load()
+	SAVE = self.save
+	if self.save.reduced_motion == nil then
+		-- first run: follow the browser / system "reduce motion" setting
+		local rm = false
+		if html5 then
+			local ok, v = pcall(html5.run, "window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0")
+			rm = ok and v == "1"
+		end
+		self.save.reduced_motion = rm
+	end
 	self.clock = 0
 	self.buttons = {}
 	self.items = {}
@@ -1045,9 +1152,35 @@ function init(self)
 	show(self, "menu")
 end
 
+local function update_juice(self, dt)
+	-- the score counts up smoothly instead of jumping
+	if self.hud and self.shown_score ~= self.score then
+		local diff = self.score - self.shown_score
+		local step = math.max(1, math.floor(math.abs(diff) * math.min(1, 12 * dt)))
+		if RM(self) or math.abs(diff) <= step then self.shown_score = self.score
+		else self.shown_score = self.shown_score + (diff > 0 and step or -step) end
+		gui.set_text(self.hud.score, tostring(self.shown_score))
+	end
+	-- screen shake after a mistake (replaced by a red flash when reduced motion is on)
+	if self.root and (self.shake_t or 0) > 0 then
+		self.shake_t = self.shake_t - dt
+		local a = self.shake_t > 0 and 16 * (self.shake_t / 0.35) or 0
+		gui.set_position(self.root, vmath.vector3((math.random() * 2 - 1) * a, (math.random() * 2 - 1) * a, 0))
+	end
+	-- dragged cards lean into the direction they move, then settle
+	for _, o in ipairs(self.items) do
+		if o.tilt and o.tilt ~= 0 then
+			o.tilt = o.tilt * math.max(0, 1 - 10 * dt)
+			if math.abs(o.tilt) < 0.2 then o.tilt = 0 end
+			gui.set_euler(o.node, vmath.vector3(0, 0, o.tilt))
+		end
+	end
+end
+
 function update(self, dt)
 	self.clock = self.clock + dt
 	self.frame_dt = dt
+	update_juice(self, dt)
 	if self.screen == "play" then update_play(self, dt) end
 	if self.debug then
 		local list = {}
@@ -1093,7 +1226,9 @@ end
 local function move(self, x, y)
 	local o = self.drag
 	if not o then return end
+	local px = o.x
 	o.x = clamp(x + self.drag_off.x, 70, W - 70)
+	if not RM(self) then o.tilt = clamp((o.tilt or 0) * 0.6 - (o.x - px) * 0.6, -14, 14) end
 	o.y = clamp(y + self.drag_off.y, RESOLVE_Y - 30, H - 170)
 	gui.set_position(o.node, vmath.vector3(o.x, o.y, 0))
 	self.samples[#self.samples + 1] = { t = self.clock, x = x, y = y }
@@ -1131,12 +1266,14 @@ local function release(self, x, y)
 		local land = clamp(o.x + vx * t, 1, W - 1)
 		t = clamp(t, 0.12, 0.45)
 		o.state, o.guided = "fly", true
+		play_sound("whoosh")
 		o.vx = (bin_x(bin_at(land)) - o.x) / t
 		o.vy = (RESOLVE_Y - 2 - o.y) / t
 	elseif sp > 450 then
 		-- sideways or upward flick: real throw with gravity and wall bounces
 		local k = math.min(1, 2200 / sp)
 		o.state, o.vx, o.vy = "fly", vx * k, vy * k
+		play_sound("whoosh")
 	else
 		o.state = "fall"
 	end

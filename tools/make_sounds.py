@@ -52,3 +52,34 @@ write("trap.wav", tone(784, 0.06, shape="tri") + tone(988, 0.06, shape="tri") + 
 write("bad.wav", tone(180, 0.28, vol=0.3, shape="square", slide=-60))
 write("click.wav", tone(1200, 0.03, vol=0.2))
 write("over.wav", tone(523, 0.12) + tone(392, 0.12) + tone(262, 0.3))
+
+
+def noise_sweep(dur, vol=0.25, f0=300, f1=1800):
+    """A soft 'whoosh': filtered noise whose brightness sweeps from f0 to f1."""
+    import random
+    rnd = random.Random(7)
+    n = int(RATE * dur)
+    out, lp = [], 0.0
+    for i in range(n):
+        t = i / RATE
+        f = f0 + (f1 - f0) * (i / n)
+        a = min(1.0, 2 * math.pi * f / RATE)
+        lp += a * (rnd.uniform(-1, 1) - lp)
+        env = math.sin(math.pi * i / n)
+        out.append(lp * env * vol * 2.5)
+    return out
+
+
+def mix(*tracks):
+    n = max(len(t) for t in tracks)
+    return [sum(t[i] for t in tracks if i < len(t)) for i in range(n)]
+
+
+# added for the juice pass
+write("combo.wav", tone(523, 0.06, shape="tri") + tone(659, 0.06, shape="tri") + tone(784, 0.06, shape="tri")
+      + tone(1047, 0.2, shape="tri"))
+write("star.wav", mix(tone(1568, 0.25, vol=0.25), tone(2093, 0.25, vol=0.12)))
+write("whoosh.wav", noise_sweep(0.18))
+write("level.wav", tone(523, 0.1, shape="tri") + tone(659, 0.1, shape="tri") + tone(784, 0.1, shape="tri")
+      + mix(tone(1047, 0.45, shape="tri"), tone(784, 0.45, vol=0.2, shape="tri")))
+write("heart.wav", tone(330, 0.1, vol=0.3, shape="square", slide=-80) + tone(220, 0.2, vol=0.3, shape="square", slide=-60))

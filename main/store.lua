@@ -20,6 +20,8 @@ local function defaults()
 		games = 0,
 		levels = {},      -- level id -> best stars (0-3)
 		tutorial_done = false,
+		sound = true,
+		reduced_motion = nil, -- nil = not chosen yet: follow the browser setting
 	}
 end
 
