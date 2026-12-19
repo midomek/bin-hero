@@ -22,32 +22,38 @@ M.ORDER = { "paper", "yellow", "glass", "bio", "mixed", "pszok" }
 
 M.BINS = {
 	paper = {
+		short_pl = "PAPIER", short_en = "PAPER",
 		color = "1f5fbf", lid = "174a96", text = "ffffff", icon = "sheet",
 		pl = "PAPIER", en = "PAPER",
 		hint_pl = "Czysty papier i tektura", hint_en = "Clean paper and cardboard",
 	},
 	yellow = {
+		short_pl = "TWORZYWA", short_en = "PLASTIC/METAL",
 		color = "f2c230", lid = "c99a0e", text = "2a2a2a", icon = "bottle_pet",
 		pl = "METALE I TWORZYWA", en = "METAL & PLASTIC",
 		hint_pl = "Opakowania z plastiku i metalu, kartony po napojach",
 		hint_en = "Plastic and metal packaging, drink cartons",
 	},
 	glass = {
+		short_pl = "SZKŁO", short_en = "GLASS",
 		color = "1e8a46", lid = "156834", text = "ffffff", icon = "jar",
 		pl = "SZKŁO", en = "GLASS",
 		hint_pl = "Szklane butelki i słoiki (opakowania)", hint_en = "Glass bottles and jars (packaging only)",
 	},
 	bio = {
+		short_pl = "BIO", short_en = "BIO",
 		color = "7a4a24", lid = "5b3617", text = "ffffff", icon = "apple_full",
 		pl = "BIO", en = "BIO",
 		hint_pl = "Resztki roślinne z kuchni i ogrodu", hint_en = "Plant scraps from kitchen and garden",
 	},
 	mixed = {
+		short_pl = "ZMIESZANE", short_en = "MIXED",
 		color = "2b2d31", lid = "141518", text = "ffffff", icon = "bag",
 		pl = "ZMIESZANE", en = "MIXED",
 		hint_pl = "Wszystko, czego nie da się odzyskać", hint_en = "Everything that cannot be recycled",
 	},
 	pszok = {
+		short_pl = "PSZOK", short_en = "DROP-OFF",
 		color = "c62e2e", lid = "8f1d1d", text = "ffffff", icon = "battery",
 		pl = "PSZOK / SKLEP", en = "DROP-OFF",
 		hint_pl = "Odpady niebezpieczne i elektro: PSZOK, sklep, apteka",
@@ -205,11 +211,77 @@ M.ITEMS = {
 	-- MIXED (black)
 	item("diaper", "pielucha", "diaper", "mixed", "diaper",
 		"Pieluchy to odpady zmieszane.", "Diapers are mixed waste."),
+
+	-- added with the level packs (school, bathroom, garage)
+	item("gum", "guma do żucia", "chewing gum", "mixed", "gum",
+		"Guma do żucia to syntetyczny kauczuk, nie jedzenie. Zmieszane.",
+		"Chewing gum is synthetic rubber, not food. Mixed waste.", true, "bio"),
+	item("calculator", "zepsuty kalkulator", "broken calculator", "pszok", "calculator",
+		"Kalkulator to elektroodpad (ma baterię i układy). Sklep lub PSZOK.",
+		"A calculator is e-waste (battery and circuits). Shop or drop-off point.", true, "mixed"),
+	item("toothpaste", "pusta tubka po paście", "empty toothpaste tube", "yellow", "toothpaste",
+		"Tubka to opakowanie z tworzywa. Żółty.",
+		"A tube is plastic packaging. Yellow bin.", true, "mixed"),
+	item("cottonbuds", "patyczki higieniczne", "cotton buds", "mixed", "cottonbuds",
+		"Zużyte patyczki to odpady higieniczne. Zmieszane.",
+		"Used cotton buds are hygiene waste. Mixed."),
+	item("cable", "kabel od ładowarki", "charger cable", "pszok", "cable",
+		"Kable i ładowarki to elektroodpad. Sklep z elektroniką lub PSZOK.",
+		"Cables and chargers are e-waste. Electronics shop or drop-off point.", true, "mixed"),
+}
+
+-- Rooms: each level pack draws items from one room of the house or school.
+M.ROOMS = {
+	kitchen = { pl = "KUCHNIA", en = "KITCHEN", icon = "mug", color = "f2c230" },
+	school = { pl = "SZKOŁA", en = "SCHOOL", icon = "notebook", color = "1f5fbf" },
+	bathroom = { pl = "ŁAZIENKA", en = "BATHROOM", icon = "shampoo", color = "26a69a" },
+	garage = { pl = "GARAŻ I OGRÓD", en = "GARAGE & GARDEN", icon = "paintcan", color = "7a4a24" },
+}
+
+local ROOM_OF = {
+	kitchen = { "paperbag", "eggbox", "pizzabox", "milkcarton", "tin", "yogurt", "plasticbag", "jarlid", "sponge",
+		"glassbottle", "jar", "drinkglass", "mug", "bakingdish", "peels", "coffee", "bones" },
+	school = { "newspaper", "notebook", "a4", "flyer", "receipt", "juicecarton", "photo", "petbottle", "can", "cap",
+		"foil", "pen", "banana", "apple", "gum", "calculator" },
+	bathroom = { "tissue", "shampoo", "toothbrush", "perfume", "mirror", "thermometer", "pills", "diaper",
+		"toothpaste", "cottonbuds" },
+	garage = { "cardboard", "wallpaper", "oilbottle", "paintcan", "bulb", "pane", "flowers", "leaves", "litter",
+		"butt", "battery", "phone", "cable" },
 }
 
 M.BY_ID = {}
 for _, it in ipairs(M.ITEMS) do
 	M.BY_ID[it.id] = it
+end
+for room, ids in pairs(ROOM_OF) do
+	for _, id in ipairs(ids) do
+		assert(M.BY_ID[id], "unknown item in ROOM_OF: " .. id)
+		M.BY_ID[id].room = room
+	end
+end
+for _, it in ipairs(M.ITEMS) do
+	assert(it.room, "item without a room: " .. it.id)
+end
+
+-- Levels: four rooms, then a boss wave made only of traps from every room.
+--   n      items in the level
+--   speed  fall speed at the start (pixels per second)
+--   maxn   items on screen at the same time
+M.LEVELS = {
+	{ id = "kitchen", room = "kitchen", n = 15, speed = 80, maxn = 2 },
+	{ id = "school", room = "school", n = 15, speed = 95, maxn = 3 },
+	{ id = "bathroom", room = "bathroom", n = 15, speed = 105, maxn = 3 },
+	{ id = "garage", room = "garage", n = 15, speed = 115, maxn = 3 },
+	{ id = "boss", room = nil, traps_only = true, n = 20, speed = 125, maxn = 4, boss = true },
+}
+
+-- Stars for a level (3 hearts, so a finished level has 0-2 mistakes):
+-- 3 stars = no mistakes, 2 stars = one mistake, 1 star = finished.
+function M.stars_for(finished, mistakes)
+	if not finished then return 0 end
+	if mistakes == 0 then return 3 end
+	if mistakes == 1 then return 2 end
+	return 1
 end
 
 return M

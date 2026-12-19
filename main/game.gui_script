@@ -39,6 +39,7 @@ local C = icons.color
 local function T(self, key) return i18n.get(self.save.lang, key) end
 local function name_of(self, it) return it[self.save.lang] or it.pl end
 local function bin_name(self, key) return data.BINS[key][self.save.lang] end
+local function bin_short(self, key) return data.BINS[key]["short_" .. self.save.lang] end
 local function bin_x(i) return BIN_W * (i - 0.5) end
 local function bin_at(x)
 	local i = math.floor(x / BIN_W) + 1
@@ -103,6 +104,35 @@ local function set_heart(parts, col)
 	for _, n in ipairs(parts) do gui.set_color(n, C(col)) end
 end
 
+-- five-pointed star: five long rhombi ("kites") from the centre to each tip plus a pentagon in the middle.
+-- A rhombus is a square box turned 45 degrees inside a parent with a non-uniform scale.
+local function star(parent, x, y, size, col)
+	local root = box(parent, x, y, 1, 1, "00000000")
+	local Ro = size * 0.5      -- centre to tip
+	local w = size * 0.13      -- half-width of each arm
+	local c = C(col)
+	for k = 0, 4 do
+		local arm = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(1, 1, 0))
+		gui.set_color(arm, C("00000000"))
+		gui.set_euler(arm, vmath.vector3(0, 0, 90 + 72 * k))
+		gui.set_parent(arm, root)
+		local sc = gui.new_box_node(vmath.vector3(Ro * 0.5, 0, 0), vmath.vector3(1, 1, 0))
+		gui.set_color(sc, C("00000000"))
+		gui.set_scale(sc, vmath.vector3(Ro / 141.42, 2 * w / 141.42, 1))
+		gui.set_parent(sc, arm)
+		local sq = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(100, 100, 0))
+		gui.set_euler(sq, vmath.vector3(0, 0, 45))
+		gui.set_color(sq, c)
+		gui.set_parent(sq, sc)
+	end
+	local p = gui.new_pie_node(vmath.vector3(0, 0, 0), vmath.vector3(size * 0.34, size * 0.34, 0))
+	gui.set_outer_bounds(p, gui.PIEBOUNDS_ELLIPSE)
+	gui.set_perimeter_vertices(p, 10)
+	gui.set_color(p, c)
+	gui.set_parent(p, root)
+	return root
+end
+
 -- draws one bin; returns the container node
 local function draw_bin(parent, x, y, key, s, key_number)
 	local b = data.BINS[key]
@@ -139,6 +169,7 @@ local function show(self, name)
 	self.items = {}
 	self.drag = nil
 	self.overlay = nil
+	self.overlay_kind = nil
 	self.root = box(nil, 0, 0, 0, 0, "ffffff")
 	self.screen = name
 	screens[name](self)
@@ -185,27 +216,34 @@ function screens.menu(self)
 		set_bin_label(self, b, key)
 	end
 
-	button(self, r, W / 2, 660, 500, 92, T(self, "play"), "1e8a46", "ffffff", function()
-		self.start_game(self, "free")
+	button(self, r, W / 2, 664, 520, 100, T(self, "play"), "1e8a46", "ffffff", function()
+		show(self, "levels")
 	end, 0.8)
-	button(self, r, W / 2, 548, 500, 84, T(self, "daily") .. "  " .. os.date("%d.%m"), "1f5fbf", "ffffff", function()
+	local LX, RX, BW = W / 2 - 133, W / 2 + 133, 254
+	button(self, r, LX, 556, BW, 84, T(self, "endless"), "2e7d5b", "ffffff", function()
+		self.start_game(self, "free")
+	end, 0.5)
+	button(self, r, RX, 556, BW, 84, T(self, "daily") .. " " .. os.date("%d.%m"), "1f5fbf", "ffffff", function()
 		self.start_game(self, "daily")
-	end)
-	button(self, r, W / 2, 446, 500, 84, T(self, "guide"), "f2c230", "2a2a2a", function()
+	end, 0.44)
+	button(self, r, LX, 460, BW, 84, T(self, "guide"), "f2c230", "2a2a2a", function()
 		self.guide_page = 1
 		show(self, "guide")
-	end)
-	button(self, r, W / 2, 344, 500, 84, T(self, "class"), "7a4a24", "ffffff", function()
+	end, 0.46)
+	button(self, r, RX, 460, BW, 84, T(self, "class"), "7a4a24", "ffffff", function()
 		show(self, "class")
-	end)
+	end, 0.46)
+	self.menu_y = 364 -- next free button row (used by later rows)
 
 	local s = self.save
 	local db = (s.daily_date == today_str()) and s.daily_best or 0
-	text(r, W / 2, 252, T(self, "best") .. ": " .. s.best .. "     " .. T(self, "daily_best") .. ": " .. db, 0.52, "1d2a33")
+	local stars = 0
+	for _, lv in ipairs(data.LEVELS) do stars = stars + (s.levels[lv.id] or 0) end
+	text(r, W / 2, 262, T(self, "stars") .. ": " .. stars .. "/" .. (#data.LEVELS * 3) .. "     " .. T(self, "best") .. ": " .. s.best .. "     " .. T(self, "daily_best") .. ": " .. db, 0.44, "1d2a33", 660)
 	if s.class_code ~= "" then
-		text(r, W / 2, 214, T(self, "class_title") .. ": " .. s.class_code .. (s.nick ~= "" and ("  ·  " .. s.nick) or ""), 0.45, "2e5a3c")
+		text(r, W / 2, 222, T(self, "class_title") .. ": " .. s.class_code .. (s.nick ~= "" and ("  ·  " .. s.nick) or ""), 0.42, "2e5a3c")
 	end
-	text(r, W / 2, 150, T(self, "how"), 0.44, "3b4a54", 600)
+	text(r, W / 2, 150, T(self, "goal"), 0.42, "3b4a54", 620)
 
 	-- language toggle
 	local pl, en = self.save.lang == "pl", self.save.lang == "en"
@@ -217,6 +255,118 @@ function screens.menu(self)
 	end, 0.5)
 
 	text(r, W / 2, 40, "Cosmo Hacks 2026  ·  made with Defold", 0.36, "5d6d77")
+end
+
+---------------------------------------------------------------------------
+-- level map and level intro
+---------------------------------------------------------------------------
+
+local function level_name(self, lv)
+	if lv.boss then return T(self, "boss") end
+	return data.ROOMS[lv.room][self.save.lang]
+end
+
+local function level_unlocked(self, i)
+	if i == 1 then return true end
+	return (self.save.levels[data.LEVELS[i - 1].id] or 0) > 0
+end
+
+local function stars_row(parent, x, y, n, size, gap)
+	for k = 1, 3 do
+		local sx = x + (k - 2) * gap
+		star(parent, sx + 2, y - 3, size, "00000030")
+		star(parent, sx, y, size, k <= n and "ffc107" or "cfd8dc")
+	end
+end
+
+function screens.levels(self)
+	local r = self.root
+	background(self, r)
+	text(r, W / 2, 1200, T(self, "levels"), 1.0, "1d2a33")
+	text(r, W / 2, 1130, T(self, "levels_info"), 0.42, "3b4a54", 620)
+	for i, lv in ipairs(data.LEVELS) do
+		local y = 1010 - (i - 1) * 165
+		local open = level_unlocked(self, i)
+		local col = lv.boss and "c62e2e" or data.ROOMS[lv.room].color
+		box(r, W / 2 + 5, y - 7, 640, 140, "00000025")
+		local card = box(r, W / 2, y, 640, 140, open and "fffdf7" or "e3e8e5")
+		box(card, -310, 0, 20, 140, open and col or "b0bec5")
+		local ic = box(card, -230, 6, 1, 1, "00000000")
+		gui.set_scale(ic, vmath.vector3(1.1, 1.1, 1))
+		if lv.boss then
+			icons.draw(ic, "receipt")
+			local ic2 = box(card, -205, -4, 1, 1, "00000000")
+			gui.set_scale(ic2, vmath.vector3(0.8, 0.8, 1))
+			icons.draw(ic2, "bulb")
+		else
+			icons.draw(ic, data.ROOMS[lv.room].icon)
+		end
+		text(card, -150, 30, T(self, "level") .. " " .. i, 0.4, "5d6d77", nil, gui.PIVOT_W)
+		text(card, -150, -8, level_name(self, lv), 0.62, open and "1d2a33" or "78909c", nil, gui.PIVOT_W)
+		text(card, -150, -44, lv.n .. " " .. T(self, "items") .. (lv.boss and ("  ·  " .. T(self, "traps_only")) or ""), 0.36, "5d6d77", nil, gui.PIVOT_W)
+		if open then
+			stars_row(card, 215, 0, self.save.levels[lv.id] or 0, 56, 60)
+			self.buttons[#self.buttons + 1] = { node = card, fn = function()
+				self.level = i
+				show(self, "intro")
+			end }
+		else
+			-- padlock
+			local lk = box(card, 230, -8, 44, 36, "90a4ae")
+			local sh = gui.new_pie_node(vmath.vector3(0, 22, 0), vmath.vector3(34, 34, 0))
+			gui.set_outer_bounds(sh, gui.PIEBOUNDS_ELLIPSE)
+			gui.set_fill_angle(sh, 180)
+			gui.set_inner_radius(sh, 11)
+			gui.set_color(sh, C("90a4ae"))
+			gui.set_parent(sh, lk)
+			box(lk, 0, 0, 8, 14, "eceff1")
+		end
+	end
+	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "1d2a33", "ffffff", function()
+		show(self, "menu")
+	end)
+end
+
+function screens.intro(self)
+	local r = self.root
+	local lv = data.LEVELS[self.level]
+	local col = lv.boss and "c62e2e" or data.ROOMS[lv.room].color
+	background(self, r)
+	box(r, W / 2, 1150, W, 260, col)
+	text(r, W / 2, 1210, T(self, "level") .. " " .. self.level, 0.5, "ffffff")
+	text(r, W / 2, 1140, level_name(self, lv), 1.1, "ffffff", 680)
+	text(r, W / 2, 1060, lv.boss and T(self, "boss_info") or T(self, "room_info"), 0.42, "ffffff", 640)
+
+	-- the traps of this level, so the player can learn them before playing
+	local traps = {}
+	for _, it in ipairs(data.ITEMS) do
+		if it.trap and (lv.traps_only or it.room == lv.room) then traps[#traps + 1] = it end
+	end
+	text(r, W / 2, 970, T(self, "watch_out"), 0.5, "c62e2e")
+	local cols, cw, ch = 4, 160, 132
+	local shown = math.min(#traps, lv.boss and 12 or 8)
+	for k = 1, shown do
+		local it = traps[k]
+		local cx = W / 2 + (((k - 1) % cols) - (cols - 1) / 2) * cw
+		local cy = 880 - math.floor((k - 1) / cols) * ch
+		box(r, cx, cy, cw - 12, ch - 12, "ffffffd8")
+		local ic = box(r, cx, cy + 24, 1, 1, "00000000")
+		gui.set_scale(ic, vmath.vector3(0.62, 0.62, 1))
+		icons.draw(ic, it.icon)
+		text(r, cx, cy - 20, name_of(self, it), 0.28, "1d2a33", cw - 20)
+		local rb = data.BINS[it.bin]
+		local chip = box(r, cx, cy - 50, cw - 24, 22, rb.color)
+		text(chip, 0, 0, "> " .. bin_short(self, it.bin), 0.26, rb.text)
+	end
+	local best = self.save.levels[lv.id] or 0
+	stars_row(r, W / 2, 330, best, 70, 80)
+	text(r, W / 2, 268, T(self, "stars_rule"), 0.38, "3b4a54", 640)
+	button(self, r, W / 2, 180, 460, 92, T(self, "start"), "1e8a46", "ffffff", function()
+		self.start_game(self, "level", self.level)
+	end, 0.8)
+	button(self, r, W / 2, 76, 300, 70, T(self, "back"), "1d2a33", "ffffff", function()
+		show(self, "levels")
+	end, 0.5)
 end
 
 ---------------------------------------------------------------------------
@@ -234,7 +384,7 @@ local function update_hud(self)
 	if mult > 1 then s = s .. "   x" .. mult end
 	gui.set_text(self.hud.combo, s)
 	if self.hud.progress then
-		gui.set_text(self.hud.progress, self.done .. " / " .. DAILY_N)
+		gui.set_text(self.hud.progress, self.done .. " / " .. self.total)
 	end
 end
 
@@ -247,7 +397,22 @@ local function popup(self, str, x, y, col, scale)
 	end)
 end
 
+local function shuffled(self, list)
+	local d = {}
+	for i, v in ipairs(list) do d[i] = v end
+	for i = #d, 2, -1 do
+		local j = self.rng:int(1, i)
+		d[i], d[j] = d[j], d[i]
+	end
+	return d
+end
+
 local function pick_item(self)
+	if self.pool then
+		-- level mode: deal the room's items like a shuffled deck, so every item shows up
+		if #self.deck == 0 then self.deck = shuffled(self, self.pool) end
+		return table.remove(self.deck)
+	end
 	local pool = (self.rng:next() < 0.45) and TRAPS or REGULAR
 	local it
 	for _ = 1, 12 do
@@ -288,6 +453,7 @@ local function show_reason(self, it, chosen)
 	self.paused = true
 	self.pause_until = self.clock + 0.7
 	local o = box(self.root, W / 2, H / 2, W, H, "0b1a12b0")
+	self.overlay_kind = "reason"
 	self.overlay = o
 	local cx, cy = 0, 40
 	box(o, cx + 6, cy - 8, 640, 640, "00000040")
@@ -336,6 +502,15 @@ local function game_over(self)
 	if self.score > s.best then
 		s.best = self.score
 		self.result.new_best = true
+	end
+	if self.mode == "level" then
+		local lv = data.LEVELS[self.level]
+		local finished = self.lives > 0
+		local stars = data.stars_for(finished, #self.session_mistakes)
+		self.result.level = self.level
+		self.result.stars = stars
+		self.result.prev_stars = s.levels[lv.id] or 0
+		if stars > self.result.prev_stars then s.levels[lv.id] = stars end
 	end
 	if self.mode == "daily" then
 		if s.daily_date ~= today_str() then
@@ -393,6 +568,7 @@ local function continue_game(self)
 	if not self.overlay or self.clock < self.pause_until then return end
 	gui.delete_node(self.overlay)
 	self.overlay = nil
+	self.overlay_kind = nil
 	self.paused = false
 	if self.lives <= 0 then
 		game_over(self)
@@ -423,23 +599,46 @@ function screens.play(self)
 	end, 0.4)
 	local combo = text(r, W / 2, 1196, "", 0.44, "2e5a3c")
 	local progress
-	if self.mode == "daily" then
+	if self.total then
 		progress = text(r, 640, 1192, "", 0.4, "1f5fbf")
 	end
 	self.hud = { score = score, hearts = hearts, combo = combo, progress = progress }
 	update_hud(self)
 
-	-- first-time hint
-	local hint = text(r, W / 2, 700, T(self, "how"), 0.55, "2e5a3c", 560)
-	gui.animate(hint, "color", C("2e5a3c00"), gui.EASING_INQUAD, 1.0, 3.5, function(_, n) gui.delete_node(n) end)
+	-- start banner: level name (or the boss warning) and the controls
+	local title = self.mode == "level" and level_name(self, data.LEVELS[self.level]) or nil
+	if self.mode == "level" and data.LEVELS[self.level].boss then
+		local band = box(r, W / 2, 760, W, 120, "c62e2ee0")
+		text(band, 0, 18, T(self, "boss"), 0.9, "ffffff")
+		text(band, 0, -32, T(self, "boss_info"), 0.36, "ffffff", 660)
+		gui.animate(band, "scale.y", 0, gui.EASING_INBACK, 0.35, 2.6, function(_, n) gui.delete_node(n) end)
+	elseif title then
+		local t1 = text(r, W / 2, 780, title, 1.0, "2e5a3c")
+		gui.animate(t1, "color", C("2e5a3c00"), gui.EASING_INQUAD, 0.8, 2.2, function(_, n) gui.delete_node(n) end)
+	end
+	local hint = text(r, W / 2, 680, T(self, "how"), 0.5, "2e5a3c", 560)
+	gui.animate(hint, "color", C("2e5a3c00"), gui.EASING_INQUAD, 1.0, 3.0, function(_, n) gui.delete_node(n) end)
 end
 
-local function start_game(self, mode)
+local function start_game(self, mode, level)
 	self.mode = mode
+	self.level = level or self.level
+	self.pool, self.deck, self.total = nil, {}, nil
 	if mode == "daily" then
 		self.rng = rng.new(rng.day_seed(os.date("*t")))
+		self.total = DAILY_N
 	else
 		self.rng = rng.new(os.time() + math.floor((socket.gettime() * 1000) % 100000))
+	end
+	if mode == "level" then
+		local lv = data.LEVELS[self.level]
+		self.pool = {}
+		for _, it in ipairs(data.ITEMS) do
+			if (lv.traps_only and it.trap) or (not lv.traps_only and it.room == lv.room) then
+				self.pool[#self.pool + 1] = it
+			end
+		end
+		self.total = lv.n
 	end
 	self.score, self.lives, self.streak, self.best_streak = 0, 3, 0, 0
 	self.correct, self.done, self.spawned = 0, 0, 0
@@ -455,8 +654,13 @@ end
 local function update_play(self, dt)
 	if self.paused then return end
 	local speed = math.min(320, 75 + 5 * self.correct)
-	local limit = self.mode == "daily" and self.spawned >= DAILY_N
 	local maxn = math.min(5, 2 + math.floor(self.correct / 8))
+	if self.mode == "level" then
+		local lv = data.LEVELS[self.level]
+		speed = math.min(260, lv.speed + 4 * self.correct)
+		maxn = math.min(lv.maxn, 1 + math.floor(self.correct / 4) + (lv.boss and 1 or 0))
+	end
+	local limit = self.total and self.spawned >= self.total
 	self.spawn_t = self.spawn_t - dt
 	if #self.items == 0 and self.spawn_t > 0.3 then self.spawn_t = 0.3 end
 	if self.spawn_t <= 0 and #self.items < maxn and not limit then
@@ -498,9 +702,28 @@ function screens.over(self)
 	local r = self.root
 	local res = self.result
 	background(self, r)
-	text(r, W / 2, 1180, res.mode == "daily" and T(self, "daily_done") or T(self, "over"), 0.95, "1d2a33")
-	text(r, W / 2, 1080, tostring(res.score), 2.2, "1e8a46")
-	if res.new_best then
+	local title = res.mode == "daily" and T(self, "daily_done") or T(self, "over")
+	if res.mode == "level" then
+		title = res.stars > 0 and T(self, "level_done") or T(self, "level_failed")
+	end
+	text(r, W / 2, 1200, title, 0.9, "1d2a33")
+	if res.mode == "level" then
+		-- stars pop in one by one
+		for k = 1, 3 do
+			local sx = W / 2 + (k - 2) * 120
+			star(r, sx + 3, 1080 - 4, 110, "00000030")
+			star(r, sx, 1080, 110, "cfd8dc")
+			if k <= res.stars then
+				local st = star(r, sx, 1080, 110, "ffc107")
+				gui.set_scale(st, vmath.vector3(0.01, 0.01, 1))
+				gui.animate(st, "scale", vmath.vector3(1, 1, 1), gui.EASING_OUTBACK, 0.35, 0.25 + 0.3 * k)
+			end
+		end
+		text(r, W / 2, 985, T(self, "score") .. ": " .. res.score, 0.6, "1e8a46")
+	else
+		text(r, W / 2, 1080, tostring(res.score), 2.2, "1e8a46")
+	end
+	if res.new_best and res.mode ~= "level" then
 		local nb = text(r, W / 2, 990, T(self, "new_best"), 0.7, "c62e2e")
 		gui.animate(nb, "scale", vmath.vector3(0.8, 0.8, 1), gui.EASING_INOUTQUAD, 0.5, 0, nil, gui.PLAYBACK_LOOP_PINGPONG)
 	end
@@ -540,11 +763,22 @@ function screens.over(self)
 		text(r, W / 2, 300, T(self, "saved_in") .. " " .. s.class_code, 0.44, "2e5a3c")
 		text(r, W / 2, 262, s.class_code .. " · " .. s.nick .. " · " .. res.score .. " · " .. os.date("%d.%m.%Y") .. " · " .. res.mode, 0.4, "5d6d77")
 	end
-	button(self, r, W / 2, 180, 460, 88, T(self, "again"), "1e8a46", "ffffff", function()
-		start_game(self, res.mode)
-	end, 0.7)
-	button(self, r, W / 2, 76, 460, 76, T(self, "menu"), "1d2a33", "ffffff", function()
-		show(self, "menu")
+	local next_lv = res.mode == "level" and res.stars > 0 and data.LEVELS[res.level + 1]
+	if next_lv then
+		button(self, r, W / 2 - 118, 180, 224, 88, T(self, "again"), "2e7d5b", "ffffff", function()
+			start_game(self, res.mode, res.level)
+		end, 0.5)
+		button(self, r, W / 2 + 118, 180, 224, 88, T(self, "next"), "1e8a46", "ffffff", function()
+			self.level = res.level + 1
+			show(self, "intro")
+		end, 0.6)
+	else
+		button(self, r, W / 2, 180, 460, 88, T(self, "again"), "1e8a46", "ffffff", function()
+			start_game(self, res.mode, res.level)
+		end, 0.7)
+	end
+	button(self, r, W / 2, 76, 460, 76, res.mode == "level" and T(self, "levels") or T(self, "menu"), "1d2a33", "ffffff", function()
+		show(self, res.mode == "level" and "levels" or "menu")
 	end)
 end
 
@@ -701,7 +935,8 @@ function update(self, dt)
 			list[#list + 1] = { id = o.it.id, bin = o.it.bin, x = o.x, y = o.y, state = o.state }
 		end
 		html5.run("window.bh=" .. json.encode({ screen = self.screen, items = list, score = self.score or 0,
-			lives = self.lives or 0, paused = self.paused and true or false }))
+			lives = self.lives or 0, paused = self.paused and true or false, mode = self.mode, level = self.level,
+			overlay = self.overlay_kind, levels = self.save.levels }))
 	end
 end
 
