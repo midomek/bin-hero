@@ -714,15 +714,15 @@ function screens.play(self)
 	local hearts = {}
 	for i = 1, 3 do hearts[i] = heart(r, 590 + (i - 1) * 46, 1236, "e53935") end
 	if self.mode == "tutorial" then
-		button(self, r, W / 2, 1246, 170, 44, T(self, "skip"), "c62e2e", "ffffff", function()
+		button(self, r, W / 2, 1240, 180, 54, T(self, "skip"), "c62e2e", "ffffff", function()
 			show(self, "ready")
 		end, 0.4)
 	else
-		button(self, r, W / 2, 1246, 130, 44, T(self, "menu"), "1d2a33", "ffffff", function()
+		button(self, r, W / 2, 1240, 160, 54, T(self, "menu"), "1d2a33", "ffffff", function()
 			show(self, "menu")
 		end, 0.4)
 	end
-	local combo = text(r, W / 2, 1196, "", 0.44, "2e5a3c")
+	local combo = text(r, W / 2, 1189, "", 0.4, "2e5a3c")
 	local progress
 	if self.total then
 		progress = text(r, 640, 1192, "", 0.4, "1f5fbf")
@@ -1496,51 +1496,6 @@ end
 -- class code + local board
 ---------------------------------------------------------------------------
 
-function screens.class(self)
-	local r = self.root
-	local s = self.save
-	background(self, r)
-	text(r, W / 2, 1200, T(self, "class_title"), 1.0, "1d2a33")
-	text(r, W / 2, 1110, T(self, "class_info"), 0.42, "3b4a54", 620)
-
-	local function field(y, label, value, id)
-		text(r, 60, y + 52, label, 0.44, "1d2a33", nil, gui.PIVOT_W)
-		local focused = self.focus == id
-		local f = button(self, r, W / 2, y, 600, 70, "", focused and "ffffff" or "f4f7f5", "1d2a33", function()
-			self.focus = id
-			pcall(gui.show_keyboard, gui.KEYBOARD_TYPE_DEFAULT, false)
-			show(self, "class")
-		end)
-		if focused then box(f, 0, -33, 600, 4, "1e8a46") end
-		text(f, -280, 0, value .. (focused and "|" or ""), 0.6, "1d2a33", nil, gui.PIVOT_W)
-	end
-	field(960, T(self, "class_code"), s.class_code, "class")
-	field(830, T(self, "nick"), s.nick, "nick")
-	text(r, W / 2, 768, T(self, "type_hint"), 0.36, "5d6d77")
-
-	text(r, 60, 700, T(self, "board") .. (s.class_code ~= "" and (" " .. s.class_code) or ""), 0.5, "1d2a33", nil, gui.PIVOT_W)
-	local board = s.boards[s.class_code] or {}
-	if #board == 0 then
-		text(r, W / 2, 640, T(self, "board_empty"), 0.44, "5d6d77")
-	end
-	for i = 1, math.min(10, #board) do
-		local e = board[i]
-		local y = 650 - (i - 1) * 40
-		if i % 2 == 1 then box(r, W / 2, y, 620, 38, "ffffffaa") end
-		text(r, 70, y, i .. ".", 0.42, "5d6d77", nil, gui.PIVOT_W)
-		text(r, 120, y, e.nick, 0.42, "1d2a33", nil, gui.PIVOT_W)
-		text(r, 420, y, e.date .. "  " .. (e.mode == "daily" and T(self, "daily_short") or ""), 0.34, "5d6d77", nil, gui.PIVOT_W)
-		text(r, 650, y, tostring(e.score), 0.46, "1e8a46", nil, gui.PIVOT_E)
-	end
-	text(r, W / 2, 200, T(self, "class_local"), 0.36, "5d6d77", 620)
-	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "1e8a46", "ffffff", function()
-		self.focus = nil
-		pcall(gui.hide_keyboard)
-		store.save(self.save)
-		show(self, "menu")
-	end)
-end
-
 local function class_type(self, txt)
 	local s = self.save
 	if txt == "\r" or txt == "\n" then
@@ -1555,6 +1510,94 @@ local function class_type(self, txt)
 		return
 	end
 	show(self, "class")
+end
+
+local function class_backspace(self)
+	local s = self.save
+	if self.focus == "class" then s.class_code = s.class_code:sub(1, -2)
+	elseif self.focus == "nick" then s.nick = s.nick:sub(1, -2) end
+	show(self, "class")
+end
+
+local function class_enter(self)
+	self.focus = (self.focus == "class") and "nick" or nil
+	store.save(self.save)
+	show(self, "class")
+end
+
+-- on-screen keypad: works the same on phones, tablets and school computers,
+-- without relying on the browser's pop-up keyboard
+local KEY_ROWS = { "1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM" }
+
+local function keypad(self, r, top)
+	local kw, kh, gap = 64, 78, 6
+	for row, keys in ipairs(KEY_ROWS) do
+		local y = top - (row - 1) * (kh + gap)
+		local n = #keys
+		local x0 = W / 2 - (10 * (kw + gap) - gap) / 2 + kw / 2
+		for i = 1, n do
+			local ch = keys:sub(i, i)
+			button(self, r, x0 + (i - 1) * (kw + gap), y, kw, kh, ch, "ffffff", "1d2a33", function()
+				class_type(self, ch)
+			end, 0.5)
+		end
+		if row == 4 then
+			button(self, r, x0 + 7 * (kw + gap) + (kw + gap) / 2, y, 2 * kw + gap, kh, "<-", "cfd8dc", "1d2a33", function()
+				class_backspace(self)
+			end, 0.5)
+			button(self, r, x0 + 9 * (kw + gap), y, kw, kh, "OK", "1e8a46", "ffffff", function()
+				class_enter(self)
+			end, 0.42)
+		end
+	end
+end
+
+function screens.class(self)
+	local r = self.root
+	local s = self.save
+	background(self, r)
+	text(r, W / 2, 1200, T(self, "class_title"), 1.0, "1d2a33")
+	text(r, W / 2, 1110, T(self, "class_info"), 0.42, "3b4a54", 620)
+
+	local function field(y, label, value, id)
+		text(r, 60, y + 52, label, 0.44, "1d2a33", nil, gui.PIVOT_W)
+		local focused = self.focus == id
+		local f = button(self, r, W / 2, y, 600, 76, "", focused and "ffffff" or "f4f7f5", "1d2a33", function()
+			self.focus = id
+			show(self, "class")
+		end)
+		if focused then box(f, 0, -36, 600, 5, "1e8a46") end
+		local shown = value ~= "" and value or (focused and "" or T(self, "tap_to_type"))
+		text(f, -280, 0, shown .. (focused and "|" or ""), 0.6, value ~= "" and "1d2a33" or "9aa7ae", nil, gui.PIVOT_W)
+	end
+	field(960, T(self, "class_code"), s.class_code, "class")
+	field(830, T(self, "nick"), s.nick, "nick")
+
+	if self.focus then
+		text(r, W / 2, 760, T(self, "type_hint"), 0.36, "5d6d77", 640)
+		keypad(self, r, 660)
+	else
+		text(r, 60, 720, T(self, "board") .. (s.class_code ~= "" and (" " .. s.class_code) or ""), 0.5, "1d2a33", nil, gui.PIVOT_W)
+		local board = s.boards[s.class_code] or {}
+		if #board == 0 then
+			text(r, W / 2, 660, T(self, "board_empty"), 0.44, "5d6d77")
+		end
+		for i = 1, math.min(10, #board) do
+			local e = board[i]
+			local y = 670 - (i - 1) * 40
+			if i % 2 == 1 then box(r, W / 2, y, 620, 38, "ffffffaa") end
+			text(r, 70, y, i .. ".", 0.42, "5d6d77", nil, gui.PIVOT_W)
+			text(r, 120, y, e.nick, 0.42, "1d2a33", nil, gui.PIVOT_W)
+			text(r, 420, y, e.date .. "  " .. (e.mode == "daily" and T(self, "daily_short") or ""), 0.34, "5d6d77", nil, gui.PIVOT_W)
+			text(r, 650, y, tostring(e.score), 0.46, "1e8a46", nil, gui.PIVOT_E)
+		end
+		text(r, W / 2, 230, T(self, "class_local"), 0.36, "5d6d77", 620)
+	end
+	button(self, r, W / 2, 110, 300, 80, T(self, "back"), "1e8a46", "ffffff", function()
+		self.focus = nil
+		store.save(self.save)
+		show(self, "menu")
+	end)
 end
 
 ---------------------------------------------------------------------------
@@ -1633,14 +1676,25 @@ local function press(self, x, y)
 		continue_game(self)
 		return
 	end
+	-- buttons: exact hit first, then a forgiving ring of 14 px around the tap (big thumbs, small phones)
+	local hit
 	for i = #self.buttons, 1, -1 do
-		local b = self.buttons[i]
-		if gui.pick_node(b.node, x, y) then
-			play_sound("click")
-			gui.animate(b.node, "scale", vmath.vector3(0.95, 0.95, 1), gui.EASING_OUTQUAD, 0.06, 0, nil, gui.PLAYBACK_ONCE_PINGPONG)
-			b.fn()
-			return
+		if gui.pick_node(self.buttons[i].node, x, y) then hit = self.buttons[i] break end
+	end
+	if not hit and self.screen ~= "play" then
+		local R = 14
+		for _, d in ipairs({ { R, 0 }, { -R, 0 }, { 0, R }, { 0, -R } }) do
+			for i = #self.buttons, 1, -1 do
+				if gui.pick_node(self.buttons[i].node, x + d[1], y + d[2]) then hit = self.buttons[i] break end
+			end
+			if hit then break end
 		end
+	end
+	if hit then
+		play_sound("click")
+		gui.animate(hit.node, "scale", vmath.vector3(0.95, 0.95, 1), gui.EASING_OUTQUAD, 0.06, 0, nil, gui.PLAYBACK_ONCE_PINGPONG)
+		hit.fn()
+		return
 	end
 	if self.screen == "play" and not self.paused then
 		for i = #self.items, 1, -1 do
@@ -1748,16 +1802,11 @@ function on_input(self, action_id, action)
 		elseif KEYS[action_id] then
 			key_send(self, KEYS[action_id])
 		elseif action_id == H_BACKSPACE and self.screen == "class" then
-			local s = self.save
-			if self.focus == "class" then s.class_code = s.class_code:sub(1, -2)
-			elseif self.focus == "nick" then s.nick = s.nick:sub(1, -2) end
-			show(self, "class")
+			class_backspace(self)
 		elseif action_id == H_ENTER or action_id == H_SPACE then
 			if self.screen == "play" and self.overlay then continue_game(self)
 			elseif self.screen == "class" and action_id == H_ENTER then
-				self.focus = (self.focus == "class") and "nick" or nil
-				store.save(self.save)
-				show(self, "class")
+				class_enter(self)
 			elseif self.screen == "menu" and action_id == H_ENTER then start_game(self, "free") end
 		elseif action_id == H_BACK then
 			if self.screen ~= "menu" then show(self, "menu") end
