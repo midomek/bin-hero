@@ -1,8 +1,10 @@
 -- Bin Hero: waste sorting rules data.
 --
--- Source of the rules: the Polish national segregation system (Jednolity System Segregacji
--- Odpadów, regulation of the Minister of the Environment of 29 December 2016) and the public
--- municipal guides that follow it. Written fresh for Cosmo Hacks 2026.
+-- Source of the rules: the Polish national segregation system. The bin colours and fractions are
+-- set by the regulation of the Minister of Climate and Environment of 10 May 2021 (Dz.U. 2021
+-- poz. 906), which replaced the 2016 regulation (Dz.U. 2017 poz. 19) on 1 July 2021. Which item
+-- goes where in detail comes from public municipal guides that follow it. Written fresh for
+-- Cosmo Hacks 2026.
 --
 -- Some details differ between municipalities (for example tissues or crisp packets).
 -- The game uses the most common national rule and the guide screen says to check local rules.

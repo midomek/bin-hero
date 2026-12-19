@@ -8,6 +8,7 @@ local i18n = require "main.i18n"
 local rng = require "main.rng"
 local store = require "main.store"
 local fx = require "main.fx"
+local facts = require "main.facts"
 
 local W, H = 720, 1280
 local BIN_W = 120
@@ -246,21 +247,22 @@ function screens.menu(self)
 		{ T(self, "guide"), "f2c230", "2a2a2a", function() self.guide_page = 1; show(self, "guide") end },
 		{ T(self, "quiz_menu"), "f57c00", "ffffff", function() self.result = nil; start_quiz(self) end },
 		{ T(self, "class"), "7a4a24", "ffffff", function() show(self, "class") end },
+		{ T(self, "why"), "00897b", "ffffff", function() self.fact = 1; show(self, "why") end },
 		{ T(self, "settings"), "455a64", "ffffff", function() show(self, "settings") end },
 	}
 	for i, e in ipairs(entries) do
 		local col = (i - 1) % 2
 		local row = math.floor((i - 1) / 2)
-		button(self, r, W / 2 + (col == 0 and -133 or 133), 556 - row * 92, 254, 80, e[1], e[2], e[3], e[4], 0.44)
+		button(self, r, W / 2 + (col == 0 and -133 or 133), 556 - row * 86, 254, 74, e[1], e[2], e[3], e[4], 0.44)
 	end
 
 	local s = self.save
 	local db = (s.daily_date == today_str()) and s.daily_best or 0
 	local stars = 0
 	for _, lv in ipairs(data.LEVELS) do stars = stars + (s.levels[lv.id] or 0) end
-	text(r, W / 2, 196, T(self, "stars") .. ": " .. stars .. "/" .. (#data.LEVELS * 3) .. "     " .. T(self, "best") .. ": " .. s.best .. "     " .. T(self, "daily_best") .. ": " .. db, 0.44, "1d2a33", 660)
+	text(r, W / 2, 218, T(self, "stars") .. ": " .. stars .. "/" .. (#data.LEVELS * 3) .. "     " .. T(self, "best") .. ": " .. s.best .. "     " .. T(self, "daily_best") .. ": " .. db, 0.44, "1d2a33", 660)
 	if s.class_code ~= "" then
-		text(r, W / 2, 162, T(self, "class_title") .. ": " .. s.class_code .. (s.nick ~= "" and ("  ·  " .. s.nick) or ""), 0.42, "2e5a3c")
+		text(r, W / 2, 184, T(self, "class_title") .. ": " .. s.class_code .. (s.nick ~= "" and ("  ·  " .. s.nick) or ""), 0.42, "2e5a3c")
 	end
 	text(r, W / 2, 106, T(self, "goal"), 0.38, "3b4a54", 640)
 
@@ -1215,6 +1217,58 @@ function screens.guide(self)
 		show(self, "guide")
 	end, 0.9)
 	button(self, r, W / 2, 110, 220, 80, T(self, "back"), "1e8a46", "ffffff", function()
+		show(self, "menu")
+	end)
+end
+
+---------------------------------------------------------------------------
+-- why it matters: facts from Polish law, one card per page, each with its source
+---------------------------------------------------------------------------
+
+function screens.why(self)
+	local r = self.root
+	local f = facts.FACTS[self.fact]
+	local n = #facts.FACTS
+	background(self, r)
+	text(r, W / 2, 1210, T(self, "why"), 0.85, "00695c")
+	text(r, W / 2, 1150, T(self, "why_sub"), 0.4, "3b4a54", 640)
+	box(r, W / 2 + 6, 744, 640, 700, "00000025")
+	local card = box(r, W / 2, 750, 640, 700, "fffdf7")
+	box(card, 0, 340, 640, 20, "00897b")
+	text(card, 280, 300, self.fact .. " / " .. n, 0.4, "5d6d77", nil, gui.PIVOT_E)
+	-- headline visual: bins, an item drawing and/or a big number
+	if f.bins then
+		for i, key in ipairs(f.bins) do
+			local bn = draw_bin(card, (i - 2.5) * 120, 170, key, 0.75)
+			set_bin_label(self, bn, key)
+		end
+	elseif f.icon then
+		local ic = box(card, f.big ~= "" and -150 or 0, 170, 1, 1, "00000000")
+		gui.set_scale(ic, vmath.vector3(2.2, 2.2, 1))
+		icons.draw(ic, f.icon)
+	end
+	if f.big ~= "" and not f.bins then
+		text(card, f.icon and 70 or 0, 170, f.big, f.icon and 1.4 or 2.2, "00897b")
+	elseif f.bins then
+		text(card, 0, 300, f.big, 0.8, "00897b")
+	end
+	text(card, 0, -10, f[self.save.lang], 0.5, "1d2a33", 580, gui.PIVOT_N)
+	box(card, 0, -270, 580, 2, "d8d2c4")
+	text(card, 0, -300, T(self, "source") .. ": " .. f.src, 0.32, "5d6d77", 580)
+	-- page dots
+	for k = 1, n do
+		circle(r, W / 2 + (k - (n + 1) / 2) * 34, 360, k == self.fact and 20 or 14, k == self.fact and "00897b" or "c9d1cc")
+	end
+	text(r, W / 2, 300, T(self, "why_local"), 0.36, "5d6d77", 640)
+	button(self, r, 110, 150, 160, 80, "<", "1d2a33", "ffffff", function()
+		self.fact = (self.fact - 2) % n + 1
+		show(self, "why")
+	end, 0.9)
+	button(self, r, W - 110, 150, 160, 80, ">", "1d2a33", "ffffff", function()
+		self.fact = self.fact % n + 1
+		show(self, "why")
+	end, 0.9)
+	button(self, r, W / 2, 150, 220, 80, T(self, "back"), "00897b", "ffffff", function()
 		show(self, "menu")
 	end)
 end

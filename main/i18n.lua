@@ -104,6 +104,10 @@ M.T = {
 		quiz_try = "Te przedmioty są podchwytliwe. Zajrzyj do ściągi i spróbuj jeszcze raz.",
 		quiz_fixed = "Poprawione błędy:",
 		quiz_again = "QUIZ JESZCZE RAZ",
+		why = "DLACZEGO TO WAŻNE",
+		why_sub = "Co mówi polskie prawo o segregacji. Każdy fakt ma źródło, które możesz sprawdzić.",
+		why_local = "Szczegóły (co dokładnie gdzie) ustala regulamin Twojej gminy. Teksty ustaw: isap.sejm.gov.pl",
+		source = "Źródło",
 	},
 	en = {
 		subtitle = "Sort like a hero!",
@@ -206,6 +210,10 @@ M.T = {
 		quiz_try = "These items are tricky. Check the cheat sheet and try again.",
 		quiz_fixed = "Mistakes fixed:",
 		quiz_again = "QUIZ AGAIN",
+		why = "WHY IT MATTERS",
+		why_sub = "What Polish law says about sorting. Every fact has a source you can check.",
+		why_local = "Details (what exactly goes where) are set by your municipality's rules. Legal texts: isap.sejm.gov.pl",
+		source = "Source",
 	},
 }
 
