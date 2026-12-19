@@ -17,12 +17,13 @@ local MAX_LIVE = 260
 local function particle(parent, x, y, size, col, round)
 	if M.live >= MAX_LIVE then return nil end
 	local n
-	if round then
-		n = gui.new_pie_node(vmath.vector3(x, y, 0), vmath.vector3(size, size, 0))
-		gui.set_outer_bounds(n, gui.PIEBOUNDS_ELLIPSE)
-		gui.set_perimeter_vertices(n, 12)
+	n = gui.new_box_node(vmath.vector3(x, y, 0), vmath.vector3(size, size, 0))
+	gui.set_texture(n, "ui")
+	if round == "sparkle" then
+		gui.set_size(n, vmath.vector3(size * 1.6, size * 1.6, 0))
+		gui.play_flipbook(n, "sparkle")
 	else
-		n = gui.new_box_node(vmath.vector3(x, y, 0), vmath.vector3(size, size, 0))
+		gui.play_flipbook(n, round and "circle" or "rr8")
 	end
 	gui.set_color(n, C(col))
 	gui.set_parent(n, parent)
@@ -41,7 +42,7 @@ function M.burst(parent, x, y, colors, count, reduced)
 	for i = 1, count do
 		local col = colors[(i - 1) % #colors + 1]
 		local size = math.random(8, 18)
-		local n = particle(parent, x + math.random(-30, 30), y, size, col, i % 3 == 0)
+		local n = particle(parent, x + math.random(-30, 30), y, size, col, (i % 4 == 0) and "sparkle" or (i % 3 == 0))
 		if not n then return end
 		local ang = math.rad(math.random(20, 160))
 		local dist = reduced and math.random(20, 50) or math.random(80, 210)
@@ -101,6 +102,25 @@ function M.wobble(node, reduced, amount)
 	gui.set_euler(node, vmath.vector3(0, 0, amount))
 	gui.animate(node, "euler.z", 0, gui.EASING_OUTELASTIC, 0.6)
 	gui.animate(node, "scale", vmath.vector3(1.14, 1.14, 1), gui.EASING_OUTQUAD, 0.09, 0, nil, gui.PLAYBACK_ONCE_PINGPONG)
+end
+
+-- an expanding ring of light from a point (a bin swallowing an item)
+function M.ring(parent, x, y, col, reduced)
+	local c = C(col)
+	local n = gui.new_box_node(vmath.vector3(x, y, 0), vmath.vector3(60, 60, 0))
+	gui.set_texture(n, "ui")
+	gui.play_flipbook(n, "ring")
+	gui.set_color(n, vmath.vector4(c.x, c.y, c.z, 0.9))
+	gui.set_parent(n, parent)
+	local g = gui.new_box_node(vmath.vector3(x, y, 0), vmath.vector3(160, 160, 0))
+	gui.set_texture(g, "ui")
+	gui.play_flipbook(g, "glow")
+	gui.set_color(g, vmath.vector4(1, 1, 1, 0.8))
+	gui.set_parent(g, parent)
+	local size = reduced and 120 or 220
+	gui.animate(n, "size", vmath.vector3(size, size, 0), gui.EASING_OUTCUBIC, 0.4)
+	gui.animate(n, "color.w", 0, gui.EASING_INQUAD, 0.4, 0, delete)
+	gui.animate(g, "color.w", 0, gui.EASING_OUTQUAD, 0.35, 0, delete)
 end
 
 -- full-screen flash (used instead of the screen shake when reduced motion is on)

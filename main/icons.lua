@@ -1,4 +1,5 @@
--- Bin Hero: item drawings, built from flat GUI shapes at runtime (no image files).
+-- Bin Hero: item drawings. Each item is described as a list of simple shapes; tools/make_art.py turns
+-- every list into a sticker picture in the "items" atlas, and M.draw shows that picture.
 --
 -- Each icon is a list of shapes in a ~84x64 box centred on (0, 0):
 --   { "b", x, y, w, h, colour, rotation }               box
@@ -275,34 +276,18 @@ function M.color(hex)
 	return c
 end
 
--- Draws the icon `name` as children of `parent`; returns nothing.
+-- Draws the icon `name` as a child of `parent`. The pictures are pre-rendered from the shape lists above
+-- by tools/make_art.py (rounded shapes, shading and a sticker outline) into the "items" atlas at 2x,
+-- so the node is shown at half its pixel size: one unit of the shape lists = one GUI unit.
 function M.draw(parent, name)
-	local shapes = M.ICONS[name] or M.ICONS.missing
-	for _, s in ipairs(shapes) do
-		local kind, x, y, w, h, col = s[1], s[2], s[3], s[4], s[5], s[6]
-		local n
-		local rot
-		if kind == "b" then
-			n = gui.new_box_node(vmath.vector3(x, y, 0), vmath.vector3(w, h, 0))
-			rot = s[7]
-		else
-			n = gui.new_pie_node(vmath.vector3(x, y, 0), vmath.vector3(w, h, 0))
-			gui.set_outer_bounds(n, gui.PIEBOUNDS_ELLIPSE)
-			gui.set_perimeter_vertices(n, 40)
-			if kind == "a" then
-				gui.set_fill_angle(n, s[7] or 360)
-				gui.set_inner_radius(n, s[8] or 0)
-				rot = s[9]
-			else
-				rot = s[7]
-			end
-		end
-		gui.set_color(n, M.color(col))
-		if rot then
-			gui.set_euler(n, vmath.vector3(0, 0, rot))
-		end
-		gui.set_parent(n, parent)
-	end
+	if not M.ICONS[name] then name = "missing" end
+	local n = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(1, 1, 0))
+	gui.set_texture(n, "items")
+	gui.set_size_mode(n, gui.SIZE_MODE_AUTO)
+	gui.play_flipbook(n, name)
+	gui.set_scale(n, vmath.vector3(0.5, 0.5, 1))
+	gui.set_parent(n, parent)
+	return n
 end
 
 return M

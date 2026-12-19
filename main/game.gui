@@ -3,6 +3,22 @@ fonts {
   name: "main"
   font: "/assets/fonts/main.font"
 }
+fonts {
+  name: "title"
+  font: "/assets/fonts/title.font"
+}
+textures {
+  name: "ui"
+  texture: "/assets/ui.atlas"
+}
+textures {
+  name: "items"
+  texture: "/assets/items.atlas"
+}
+textures {
+  name: "bg"
+  texture: "/assets/bg.atlas"
+}
 material: "/builtins/materials/gui.material"
 adjust_reference: ADJUST_REFERENCE_PARENT
 max_nodes: 4096
