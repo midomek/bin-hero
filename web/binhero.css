@@ -1,0 +1,33 @@
+	/* Bin Hero page styles (inlined into the HTML template by bob.jar) */
+	.canvas-app-container { background: #e8f5ec; }
+	.canvas-app-canvas { background: #e8f5ec; }
+
+	#bh-loading {
+		position: fixed;
+		inset: 0;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 18px;
+		background: #e8f5ec;
+		font-family: "Atkinson Hyperlegible", Verdana, Arial, sans-serif;
+		color: #1d2a33;
+		z-index: 10;
+		transition: opacity 0.5s ease;
+	}
+	#bh-loading.bh-done { opacity: 0; pointer-events: none; }
+	.bh-title { font-size: clamp(40px, 12vw, 84px); font-weight: 800; letter-spacing: 2px; text-shadow: 3px 4px 0 rgba(0,0,0,0.15); }
+	.bh-bins { display: flex; gap: 8px; }
+	.bh-bins i { display: block; width: 34px; height: 44px; border-radius: 3px 3px 5px 5px; animation: bh-hop 1.2s ease-in-out infinite; }
+	.bh-bins i:nth-child(2) { animation-delay: 0.1s; }
+	.bh-bins i:nth-child(3) { animation-delay: 0.2s; }
+	.bh-bins i:nth-child(4) { animation-delay: 0.3s; }
+	.bh-bins i:nth-child(5) { animation-delay: 0.4s; }
+	.bh-bins i:nth-child(6) { animation-delay: 0.5s; }
+	@keyframes bh-hop { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-10px); } }
+	@media (prefers-reduced-motion: reduce) { .bh-bins i { animation: none; } }
+	.bh-bar { width: min(70vw, 360px); height: 14px; background: #cfe3d5; border-radius: 7px; overflow: hidden; }
+	#bh-bar-fill { height: 100%; background: #1e8a46; transform: scaleX(0); transform-origin: left; transition: transform 0.3s ease; }
+	.bh-text { font-size: 16px; font-weight: 700; }
+	.bh-small { font-size: 13px; color: #5d6d77; }

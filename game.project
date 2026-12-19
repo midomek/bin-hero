@@ -1,6 +1,6 @@
 [project]
 title = Bin Hero
-version = 0.1.0
+version = 1.0.0
 developer = Bin Hero team
 
 [bootstrap]
@@ -26,6 +26,8 @@ max_count = 8
 shared_state = 1
 
 [html5]
+htmlfile = /web/engine_template.html
+cssfile = /web/binhero.css
 scale_mode = fit
 show_made_with_defold = 1
 show_console_banner = 0
