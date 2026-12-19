@@ -21,6 +21,7 @@ local function defaults()
 		levels = {},      -- level id -> best stars (0-3)
 		tutorial_done = false,
 		sound = true,
+		large_text = false,
 		bin_stats = {},
 		class_stats = {}, -- class code -> totals for teacher mode (see add_class_stats)   -- bin -> { seen = n, ok = n } for the mastery %
 		reduced_motion = nil, -- nil = not chosen yet: follow the browser setting
