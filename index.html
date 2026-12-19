@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+	<meta charset="utf-8">
+	<meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0, minimal-ui, shrink-to-fit=no, viewport-fit=cover">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<meta name="mobile-web-app-capable" content="yes">
+	<!-- Bin Hero page template (based on Defold's built-in engine_template.html) -->
+	<meta name="description" content="Bin Hero: a fast arcade game that teaches the Polish waste-sorting rules and the traps everyone gets wrong. Made with Defold for Cosmo Hacks 2026.">
+	<meta name="theme-color" content="#1e8a46">
+	<meta property="og:title" content="Bin Hero: sort like a hero">
+	<meta property="og:description" content="Learn the Polish bins (and their traps) in a 2-minute game. Levels, quiz, teacher mode.">
+	<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='10' y='6' width='44' height='10' rx='2' fill='%23156834'/%3E%3Crect x='25' y='1' width='14' height='6' rx='2' fill='%23156834'/%3E%3Crect x='13' y='18' width='38' height='42' rx='3' fill='%231e8a46'/%3E%3Cpath d='M22 40 l7 7 l14 -16' stroke='white' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+
+	<link rel="preload" as="fetch" crossorigin href="archive/archive_files.json">
+	<link rel="preload" as="fetch" crossorigin href="BinHero_wasm.js">
+	<link rel="preload" as="fetch" crossorigin href="BinHero.wasm">
+
+	<title>Bin Hero: segreguj jak bohater / sort like a hero (v1.0.0)</title>
+	<style type='text/css'>
+	body {
+		position: fixed; /* prevent overscroll */
+		margin: 0;
+		padding: 0;
+		width: 100%;
+		height: 100%;
+		background: #e8f5ec;
+	}
+	.canvas-app-container {
+		width: 100%;
+		height: 100%;
+		position: absolute;
+		align-items: center;
+		justify-content: center;
+		overflow: hidden;
+	}
+	.canvas-app-container:-webkit-full-screen { width: auto; height: auto; }
+	#canvas { outline: none; border: 0; width: 100%; vertical-align: bottom; }
+	#canvas-container { position: relative; }
+	canvas:focus, canvas:active { outline: none; border: 0; -moz-outline-style: none; }
+	body, div {
+		-webkit-tap-highlight-color: rgba(0,0,0,0);
+		-webkit-touch-callout: none;
+		-webkit-user-select: none;
+		user-select: none;
+	}
+		/* Bin Hero page styles (inlined into the HTML template by bob.jar) */
+	.canvas-app-container { background: #e8f5ec; }
+	.canvas-app-canvas { background: #e8f5ec; }
+
+	#bh-loading {
+		position: fixed;
+		inset: 0;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 18px;
+		background: #e8f5ec;
+		font-family: "Atkinson Hyperlegible", Verdana, Arial, sans-serif;
+		color: #1d2a33;
+		z-index: 10;
+		transition: opacity 0.5s ease;
+	}
+	#bh-loading.bh-done { opacity: 0; pointer-events: none; }
+	.bh-title { font-size: clamp(40px, 12vw, 84px); font-weight: 800; letter-spacing: 2px; text-shadow: 3px 4px 0 rgba(0,0,0,0.15); }
+	.bh-bins { display: flex; gap: 8px; }
+	.bh-bins i { display: block; width: 34px; height: 44px; border-radius: 3px 3px 5px 5px; animation: bh-hop 1.2s ease-in-out infinite; }
+	.bh-bins i:nth-child(2) { animation-delay: 0.1s; }
+	.bh-bins i:nth-child(3) { animation-delay: 0.2s; }
+	.bh-bins i:nth-child(4) { animation-delay: 0.3s; }
+	.bh-bins i:nth-child(5) { animation-delay: 0.4s; }
+	.bh-bins i:nth-child(6) { animation-delay: 0.5s; }
+	@keyframes bh-hop { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-10px); } }
+	@media (prefers-reduced-motion: reduce) { .bh-bins i { animation: none; } }
+	.bh-bar { width: min(70vw, 360px); height: 14px; background: #cfe3d5; border-radius: 7px; overflow: hidden; }
+	#bh-bar-fill { height: 100%; background: #1e8a46; transform: scaleX(0); transform-origin: left; transition: transform 0.3s ease; }
+	.bh-text { font-size: 16px; font-weight: 700; }
+	.bh-small { font-size: 13px; color: #5d6d77; }
+
+	</style>
+</head>
+
+<body>
+	<div id="app-container" class="canvas-app-container">
+		<div id="running-from-file-warning" style="display: none; margin: 3em; font-family: sans-serif;">
+			<h1>Bin Hero needs a web server</h1>
+			<p>This page was opened as a local file. Serve the folder instead, for example: <code>python -m http.server 8765</code>, then open http://localhost:8765.</p>
+		</div>
+		<div id="webgl-not-supported" style="display: none; margin: 3em; font-family: sans-serif;">
+			<h1>WebGL is not available</h1>
+			<p>Bin Hero needs WebGL. Try another browser or turn on hardware acceleration.</p>
+		</div>
+		<div id="canvas-container" class="canvas-app-canvas-container">
+			<canvas id="canvas" class="canvas-app-canvas" tabindex="1" width="720" height="1280"></canvas>
+		</div>
+	</div>
+
+	<!-- loading screen: drawn in HTML so it shows before the engine has downloaded -->
+	<div id="bh-loading" role="status" aria-live="polite">
+		<div class="bh-title" aria-label="Bin Hero"><span style="color:#1f5fbf">B</span><span style="color:#e0a800">I</span><span style="color:#1e8a46">N</span>&nbsp;<span style="color:#7a4a24">H</span><span style="color:#2b2d31">E</span><span style="color:#c62e2e">R</span><span style="color:#1f5fbf">O</span></div>
+		<div class="bh-bins" aria-hidden="true">
+			<i style="background:#1f5fbf"></i><i style="background:#f2c230"></i><i style="background:#1e8a46"></i><i style="background:#7a4a24"></i><i style="background:#2b2d31"></i><i style="background:#c62e2e"></i>
+		</div>
+		<div class="bh-bar"><div id="bh-bar-fill"></div></div>
+		<div class="bh-text"><span id="bh-pct">0%</span> &middot; Ładowanie / Loading</div>
+		<div class="bh-small">Cosmo Hacks 2026 &middot; made with Defold &middot; v1.0.0</div>
+	</div>
+
+	<script>
+		if (typeof globalThis === 'undefined') { window.globalThis = window; }
+	</script>
+	<script id='engine-loader' type='text/javascript' src="dmloader.js"></script>
+	<script id='engine-setup' type='text/javascript'>
+		// Replace Defold's default progress bar with the Bin Hero loading screen above.
+		(function () {
+			var fill = document.getElementById('bh-bar-fill');
+			var pct = document.getElementById('bh-pct');
+			var screen = document.getElementById('bh-loading');
+			ProgressView.addProgress = function () {};
+			ProgressView.updateProgress = function (p) {
+				p = Math.max(0, Math.min(100, p));
+				fill.style.transform = 'scaleX(' + (p / 100) + ')';
+				pct.textContent = Math.round(p) + '%';
+			};
+			ProgressView.removeProgress = function () {
+				if (Module.canvas) Module.canvas.style.background = 'none';
+				screen.classList.add('bh-done');
+				setTimeout(function () { if (screen.parentNode) screen.parentNode.removeChild(screen); }, 600);
+			};
+		})();
+	</script>
+	<script id='engine-start' type='text/javascript'>
+		var runningFromFileWarning = document.getElementById("running-from-file-warning");
+		if (window.location.href.startsWith("file://")) {
+			runningFromFileWarning.style.display = "block";
+			document.getElementById('bh-loading').style.display = 'none';
+		}
+		else {
+			EngineLoader.load("canvas", "BinHero");
+			runningFromFileWarning.parentNode.removeChild(runningFromFileWarning);
+		}
+	</script>
+</body>
+</html>
