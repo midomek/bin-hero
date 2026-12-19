@@ -19,6 +19,7 @@ local function defaults()
 		mistakes = {},
 		games = 0,
 		levels = {},      -- level id -> best stars (0-3)
+		tutorial_done = false,
 	}
 end
 

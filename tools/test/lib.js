@@ -8,7 +8,7 @@ const BINS = ['paper', 'yellow', 'glass', 'bio', 'mixed', 'pszok'];
 const binX = (bin) => 60 + 120 * BINS.indexOf(bin);
 
 async function open(opts = {}) {
-  const url = opts.url || 'http://localhost:8765/BinHero/index.html?debug';
+  const url = opts.url || process.env.URL || 'http://localhost:8765/BinHero/index.html?debug';
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH, headless: true,
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'],
@@ -61,6 +61,19 @@ async function open(opts = {}) {
         await page.mouse.move(a, b); await sleep(40); await page.mouse.down(); await sleep(40);
         for (let i = 1; i <= steps; i++) { const f = frac * i / steps; await page.mouse.move(a + (c - a) * f, b + (d - b) * f); await sleep(20); }
         await sleep(30); await page.mouse.up();
+      }
+    },
+    // a quick swipe: few steps, no pause before letting go
+    async flick(x0, y0, x1, y1) {
+      const [a, b] = P(x0, y0); const [c, d] = P(x1, y1);
+      if (mobile) {
+        await touch('touchStart', [[a, b]]); await sleep(30);
+        for (let i = 1; i <= 3; i++) { const f = i / 3; await touch('touchMove', [[a + (c - a) * f, b + (d - b) * f]]); await sleep(8); }
+        await touch('touchEnd', []);
+      } else {
+        await page.mouse.move(a, b); await sleep(30); await page.mouse.down(); await sleep(30);
+        for (let i = 1; i <= 3; i++) { const f = i / 3; await page.mouse.move(a + (c - a) * f, b + (d - b) * f); await sleep(8); }
+        await page.mouse.up();
       }
     },
     async state() {

@@ -16,6 +16,13 @@ local SPAWN_Y = 1080
 local CARD_W, CARD_H = 150, 118
 local DAILY_N = 30         -- items in the daily challenge
 local ORDER = data.ORDER
+local TUT_Y = 720          -- tutorial items hover at this height until the player moves them
+-- the three guided items of the first-time tutorial: drag, flick, then a trap
+local TUT = {
+	{ id = "petbottle", key = "tut1", bin = 2 },
+	{ id = "banana", key = "tut2", bin = 4, flick = true },
+	{ id = "receipt", key = "tut3", bin = 5 },
+}
 
 local H_TOUCH = hash("touch")
 local H_TEXT = hash("text")
@@ -109,7 +116,7 @@ end
 local function star(parent, x, y, size, col)
 	local root = box(parent, x, y, 1, 1, "00000000")
 	local Ro = size * 0.5      -- centre to tip
-	local w = size * 0.13      -- half-width of each arm
+	local w = size * 0.14      -- half-width of each arm
 	local c = C(col)
 	for k = 0, 4 do
 		local arm = gui.new_box_node(vmath.vector3(0, 0, 0), vmath.vector3(1, 1, 0))
@@ -217,8 +224,11 @@ function screens.menu(self)
 	end
 
 	button(self, r, W / 2, 664, 520, 100, T(self, "play"), "1e8a46", "ffffff", function()
-		show(self, "levels")
+		if self.save.tutorial_done then show(self, "levels") else self.start_game(self, "tutorial") end
 	end, 0.8)
+	button(self, r, 60, 1226, 76, 58, "?", "ffffff", "1d2a33", function()
+		self.start_game(self, "tutorial")
+	end, 0.6)
 	local LX, RX, BW = W / 2 - 133, W / 2 + 133, 254
 	button(self, r, LX, 556, BW, 84, T(self, "endless"), "2e7d5b", "ffffff", function()
 		self.start_game(self, "free")
@@ -408,6 +418,7 @@ local function shuffled(self, list)
 end
 
 local function pick_item(self)
+	if self.mode == "tutorial" then return data.BY_ID[TUT[self.tut_step].id] end
 	if self.pool then
 		-- level mode: deal the room's items like a shuffled deck, so every item shows up
 		if #self.deck == 0 then self.deck = shuffled(self, self.pool) end
@@ -429,6 +440,7 @@ end
 local function spawn(self)
 	local it = pick_item(self)
 	local x = 80 + self.rng:next() * (W - 160)
+	if self.mode == "tutorial" then x = W / 2 end
 	local node = box(self.layer, x, SPAWN_Y, CARD_W, CARD_H, "00000028")
 	box(node, -4, 4, CARD_W, CARD_H, "d8d2c4")
 	box(node, -4, 4, CARD_W - 4, CARD_H - 4, "fffdf7")
@@ -447,6 +459,53 @@ local function highlight(self, idx)
 	if self.hl then gui.set_scale(self.bins[self.hl], vmath.vector3(1, 1, 1)) end
 	self.hl = idx
 	if idx then gui.set_scale(self.bins[idx], vmath.vector3(1.08, 1.08, 1)) end
+end
+
+-- tutorial: instruction panel and an animated "ghost hand" that shows the move
+local function tut_step_ui(self)
+	if self.tut_ui then gui.delete_node(self.tut_ui) end
+	local step = TUT[self.tut_step]
+	local ui = box(self.root, 0, 0, 0, 0, "00000000")
+	self.tut_ui = ui
+	local b = data.BINS[ORDER[step.bin]]
+	box(ui, W / 2 + 5, 975, 660, 200, "00000025")
+	box(ui, W / 2, 980, 660, 200, "fffdf7")
+	box(ui, W / 2 - 322, 980, 16, 200, step.id == "receipt" and "c62e2e" or b.color)
+	text(ui, 60, 1048, T(self, step.key .. "_t"), 0.6, step.id == "receipt" and "c62e2e" or "1d2a33", nil, gui.PIVOT_W)
+	text(ui, 60, 1012, T(self, step.key), 0.44, "1d2a33", 600, gui.PIVOT_NW)
+	text(ui, 60, 905, string.format(T(self, "tut_key"), step.bin), 0.36, "5d6d77", nil, gui.PIVOT_W)
+	-- ghost hand: a fingertip that travels from the item to the right bin, again and again
+	local from = vmath.vector3(W / 2 + 20, TUT_Y - 20, 0)
+	local to = vmath.vector3(bin_x(step.bin) + 20, RESOLVE_Y + 10, 0)
+	local hand = box(ui, from.x, from.y, 1, 1, "00000000")
+	circle(hand, 3, -4, 62, "00000030")
+	circle(hand, 0, 0, 62, "37474f")
+	circle(hand, 0, 0, 50, "ffffff")
+	circle(hand, 0, 0, 20, "b0bec5")
+	if step.flick then
+		gui.animate(hand, "position", to, gui.EASING_INQUAD, 0.45, 0.6, nil, gui.PLAYBACK_LOOP_FORWARD)
+	else
+		gui.animate(hand, "position", to, gui.EASING_INOUTQUAD, 1.4, 0.4, nil, gui.PLAYBACK_LOOP_FORWARD)
+	end
+	-- arrow line under the hand's path
+	local dx, dy = to.x - from.x, to.y - from.y
+	local len = math.sqrt(dx * dx + dy * dy)
+	local line = box(ui, (from.x + to.x) / 2, (from.y + to.y) / 2, len, 6, "37474f40")
+	gui.set_euler(line, vmath.vector3(0, 0, math.deg(math.atan2(dy, dx))))
+	gui.move_below(line, hand)
+	self.highlight_bin = step.bin
+	gui.animate(self.bins[step.bin], "position.y", BIN_Y + 14, gui.EASING_INOUTQUAD, 0.45, 0, nil, gui.PLAYBACK_LOOP_PINGPONG)
+end
+
+local function tut_clear_ui(self)
+	if self.tut_ui then gui.delete_node(self.tut_ui) end
+	self.tut_ui = nil
+	if self.highlight_bin then
+		local n = self.bins[self.highlight_bin]
+		gui.cancel_animations(n, "position.y")
+		gui.set_position(n, vmath.vector3(bin_x(self.highlight_bin), BIN_Y, 0))
+		self.highlight_bin = nil
+	end
 end
 
 local function show_reason(self, it, chosen)
@@ -538,6 +597,12 @@ local function resolve(self, idx, bin)
 		gui.delete_node(n)
 	end)
 	if key == it.bin then
+		if self.mode == "tutorial" then
+			tut_clear_ui(self)
+			self.tut_step = self.tut_step + 1
+			self.tut_next = self.clock + 0.9
+			popup(self, T(self, "tut_great"), W / 2, 640, "1e8a46", 0.8)
+		end
 		self.correct = self.correct + 1
 		self.streak = self.streak + 1
 		if self.streak > self.best_streak then self.best_streak = self.streak end
@@ -555,9 +620,13 @@ local function resolve(self, idx, bin)
 		gui.animate(self.bins[bin], "scale", vmath.vector3(1.12, 1.12, 1), gui.EASING_OUTQUAD, 0.08, 0, nil, gui.PLAYBACK_ONCE_PINGPONG)
 	else
 		self.streak = 0
-		self.lives = self.lives - 1
-		self.session_mistakes[#self.session_mistakes + 1] = it.id
-		self.save.mistakes[it.id] = (self.save.mistakes[it.id] or 0) + 1
+		if self.mode == "tutorial" then
+			tut_clear_ui(self) -- the same item comes back after the explanation
+		else
+			self.lives = self.lives - 1
+			self.session_mistakes[#self.session_mistakes + 1] = it.id
+			self.save.mistakes[it.id] = (self.save.mistakes[it.id] or 0) + 1
+		end
 		play_sound("bad")
 		show_reason(self, it, key)
 	end
@@ -594,9 +663,15 @@ function screens.play(self)
 	local score = text(r, 28, 1206, "0", 1.0, "1d2a33", nil, gui.PIVOT_W)
 	local hearts = {}
 	for i = 1, 3 do hearts[i] = heart(r, 590 + (i - 1) * 46, 1236, "e53935") end
-	button(self, r, W / 2, 1246, 130, 44, T(self, "menu"), "1d2a33", "ffffff", function()
-		show(self, "menu")
-	end, 0.4)
+	if self.mode == "tutorial" then
+		button(self, r, W / 2, 1246, 170, 44, T(self, "skip"), "c62e2e", "ffffff", function()
+			show(self, "ready")
+		end, 0.4)
+	else
+		button(self, r, W / 2, 1246, 130, 44, T(self, "menu"), "1d2a33", "ffffff", function()
+			show(self, "menu")
+		end, 0.4)
+	end
 	local combo = text(r, W / 2, 1196, "", 0.44, "2e5a3c")
 	local progress
 	if self.total then
@@ -616,8 +691,39 @@ function screens.play(self)
 		local t1 = text(r, W / 2, 780, title, 1.0, "2e5a3c")
 		gui.animate(t1, "color", C("2e5a3c00"), gui.EASING_INQUAD, 0.8, 2.2, function(_, n) gui.delete_node(n) end)
 	end
-	local hint = text(r, W / 2, 680, T(self, "how"), 0.5, "2e5a3c", 560)
-	gui.animate(hint, "color", C("2e5a3c00"), gui.EASING_INQUAD, 1.0, 3.0, function(_, n) gui.delete_node(n) end)
+	if self.mode ~= "tutorial" then
+		local hint = text(r, W / 2, 680, T(self, "how"), 0.5, "2e5a3c", 560)
+		gui.animate(hint, "color", C("2e5a3c00"), gui.EASING_INQUAD, 1.0, 3.0, function(_, n) gui.delete_node(n) end)
+	end
+end
+
+-- shown after the tutorial (or when it is skipped): the goal of the game in one screen
+function screens.ready(self)
+	local r = self.root
+	self.save.tutorial_done = true
+	store.save(self.save)
+	background(self, r)
+	text(r, W / 2, 1150, T(self, "ready"), 1.3, "1e8a46")
+	text(r, W / 2, 1050, T(self, "ready_goal"), 0.52, "1d2a33", 620)
+	local rows = {
+		{ draw = function(p) local h = heart(p, 0, 0, "e53935") end, key = "ready_hearts" },
+		{ draw = function(p) star(p, 0, 0, 70, "ffc107") end, key = "ready_stars" },
+		{ draw = function(p) local ic = box(p, 0, 0, 1, 1, "00000000"); gui.set_scale(ic, vmath.vector3(0.8, 0.8, 1)); icons.draw(ic, "receipt") end, key = "ready_traps" },
+		{ draw = function(p) local ic = box(p, 0, 0, 1, 1, "00000000"); gui.set_scale(ic, vmath.vector3(0.8, 0.8, 1)); icons.draw(ic, "notebook") end, key = "ready_learn" },
+	}
+	for i, row in ipairs(rows) do
+		local y = 900 - (i - 1) * 130
+		box(r, W / 2, y, 640, 112, "ffffffcc")
+		local holder = box(r, 100, y, 1, 1, "00000000")
+		row.draw(holder)
+		text(r, 160, y, T(self, row.key), 0.42, "1d2a33", 520, gui.PIVOT_W)
+	end
+	button(self, r, W / 2, 250, 500, 100, T(self, "to_levels"), "1e8a46", "ffffff", function()
+		show(self, "levels")
+	end, 0.7)
+	button(self, r, W / 2, 130, 300, 70, T(self, "tut_again"), "1d2a33", "ffffff", function()
+		self.start_game(self, "tutorial")
+	end, 0.45)
 end
 
 local function start_game(self, mode, level)
@@ -644,6 +750,7 @@ local function start_game(self, mode, level)
 	self.correct, self.done, self.spawned = 0, 0, 0
 	self.traps_seen, self.traps_ok = 0, 0
 	self.session_mistakes, self.recent = {}, {}
+	self.tut_step, self.tut_ui, self.highlight_bin = 1, nil, nil
 	self.spawn_t = 0.4
 	self.paused = false
 	self.hl = nil
@@ -661,6 +768,15 @@ local function update_play(self, dt)
 		maxn = math.min(lv.maxn, 1 + math.floor(self.correct / 4) + (lv.boss and 1 or 0))
 	end
 	local limit = self.total and self.spawned >= self.total
+	if self.mode == "tutorial" then
+		-- one guided item at a time; it waits in the air until the player moves it
+		if #self.items == 0 and self.clock >= (self.tut_next or 0) then
+			if self.tut_step > #TUT then show(self, "ready") return end
+			spawn(self)
+			tut_step_ui(self)
+		end
+		speed, limit, maxn = 0, true, 1
+	end
 	self.spawn_t = self.spawn_t - dt
 	if #self.items == 0 and self.spawn_t > 0.3 then self.spawn_t = 0.3 end
 	if self.spawn_t <= 0 and #self.items < maxn and not limit then
@@ -670,7 +786,10 @@ local function update_play(self, dt)
 	for i = #self.items, 1, -1 do
 		local o = self.items[i]
 		if o and o.state ~= "drag" then
-			if o.state == "fall" then
+			if o.state == "fall" and self.mode == "tutorial" then
+				if o.y > TUT_Y then o.y = math.max(TUT_Y, o.y - 500 * dt)
+				else o.y = TUT_Y + 8 * math.sin(self.clock * 3) end
+			elseif o.state == "fall" then
 				o.y = o.y - speed * dt
 			elseif o.state == "fly" then
 				o.x = o.x + o.vx * dt
@@ -689,7 +808,7 @@ local function update_play(self, dt)
 			end
 		end
 	end
-	if not self.paused and limit and #self.items == 0 then
+	if not self.paused and limit and #self.items == 0 and self.mode ~= "tutorial" then
 		game_over(self)
 	end
 end
@@ -928,6 +1047,7 @@ end
 
 function update(self, dt)
 	self.clock = self.clock + dt
+	self.frame_dt = dt
 	if self.screen == "play" then update_play(self, dt) end
 	if self.debug then
 		local list = {}
@@ -936,7 +1056,7 @@ function update(self, dt)
 		end
 		html5.run("window.bh=" .. json.encode({ screen = self.screen, items = list, score = self.score or 0,
 			lives = self.lives or 0, paused = self.paused and true or false, mode = self.mode, level = self.level,
-			overlay = self.overlay_kind, levels = self.save.levels }))
+			overlay = self.overlay_kind, levels = self.save.levels, v = self.dbg_v, fdt = self.frame_dt }))
 	end
 end
 
@@ -993,12 +1113,13 @@ local function release(self, x, y)
 		if self.clock - self.samples[i].t <= 0.1 then first = self.samples[i] end
 	end
 	local dt = last.t - first.t
-	local vx, vy = 0, 0
-	if dt > 0.015 then
-		vx = (last.x - first.x) / dt
-		vy = (last.y - first.y) / dt
-	end
+	-- input events arrive in batches once per frame; a swipe that fits inside one or two frames
+	-- still counts, measured over at least one frame
+	dt = math.max(dt, self.frame_dt or 1 / 60)
+	local vx = (last.x - first.x) / dt
+	local vy = (last.y - first.y) / dt
 	local sp = math.sqrt(vx * vx + vy * vy)
+	self.dbg_v = { vx = vx, vy = vy, dt = dt, n = #self.samples, y = o.y }
 	if o.y <= RESOLVE_Y + 60 then
 		for i, it in ipairs(self.items) do
 			if it == o then resolve(self, i, bin_at(o.x)) return end
